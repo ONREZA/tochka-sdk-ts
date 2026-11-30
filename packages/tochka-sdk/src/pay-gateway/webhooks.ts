@@ -89,7 +89,11 @@ const PAYMENT_METHOD_TYPES = [
 	"SBP_CASH_REGISTER_QRC",
 	"DIGITAL_RUBLE",
 	"DIGITAL_RUBLE_CASH_REGISTER_QRC",
+	"YANDEX",
 ] as const;
+const REFUND_METHOD_TYPES = PAYMENT_METHOD_TYPES.filter(
+	(type) => type !== "SAVED_CARD" && type !== "YANDEX",
+);
 
 /** Проверить подпись и распарсить webhook Pay Gateway. */
 export async function verifyPayGatewayWebhook(
@@ -158,11 +162,7 @@ function assertRefundPayload(payload: Record<string, unknown>): void {
 	if (payload.refundMethodResult !== undefined) {
 		const result = payload.refundMethodResult;
 		assertRecord(result, "refundMethodResult");
-		assertEnum(
-			result,
-			"type",
-			PAYMENT_METHOD_TYPES.filter((type) => type !== "SAVED_CARD"),
-		);
+		assertEnum(result, "type", REFUND_METHOD_TYPES);
 		if (result.type === "CARD") {
 			assertBoolean(result, "isReversal");
 			assertOptionalString(result, "rrn");
@@ -201,6 +201,10 @@ function assertPaymentMethod(value: unknown): void {
 		case "SAVED_CARD":
 			assertEnum(value, "captureMode", ["AUTO", "MANUAL"]);
 			assertString(value, "token");
+			assertMoney(value.capturedAmount, "paymentMethod.capturedAmount");
+			break;
+		case "YANDEX":
+			assertEnum(value, "cardCaptureMode", ["AUTO", "MANUAL"]);
 			assertMoney(value.capturedAmount, "paymentMethod.capturedAmount");
 			break;
 		case "SBP_CASH_REGISTER_QRC":

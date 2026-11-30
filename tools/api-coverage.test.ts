@@ -33,6 +33,11 @@ const PAY_GATEWAY_WRAPPERS = {
 	createQRCode: (client) => client.sbpFunctionalLinks.create({ siteUid: ID, qrcType: "STATIC" }),
 	createRefund: (client) => client.payments.refund(ID, ID, { refundUid: ID, amount: AMOUNT }),
 	createRetryForm: (client) => client.payments.createRefundRetryForm(ID, ID, ID),
+	createTokenization: (client) =>
+		client.digitalRubleTokenization.create({
+			siteUid: ID,
+			paymentToken: { tokenizationPurpose: "Подписка" },
+		}),
 	deactivateCashRegisterQrCode: (client) => client.cashRegisterQrc.deactivate(ID, ID, "MERCHANT"),
 	deleteRetryForm: (client) => client.payments.deleteRefundRetryForm(ID, ID, ID),
 	getCapture: (client) => client.payments.getCapture(ID, ID, ID),
@@ -49,6 +54,8 @@ const PAY_GATEWAY_WRAPPERS = {
 	getRefunds: (client) => client.payments.listRefunds(ID, ID),
 	getTokenizationResult: (client) =>
 		client.sbpFunctionalLinks.getTokenizationResult(ID, ID, "MERCHANT"),
+	getTokenizationResult_1: (client) =>
+		client.digitalRubleTokenization.getResult(ID, ID, "MERCHANT"),
 	handleCardTokenOperation: (client) =>
 		client.cardTokens.deactivate(ID, {
 			operation: "DEACTIVATE_TOKEN",

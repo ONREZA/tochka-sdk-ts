@@ -370,7 +370,8 @@ describe("PayGatewayPaymentsModule CARD + 3DS", () => {
 		// Поле берётся из Data, а не из корня конверта.
 		expect(op.paymentUid).toBe("p1");
 		expect(op.requirements?.type).toBe("THREE_DS");
-		expect(op.requirements?.acsUrl).toBe("https://acs.bank/3ds");
+		if (!op.requirements || !("acsUrl" in op.requirements)) expect.unreachable();
+		expect(op.requirements.acsUrl).toBe("https://acs.bank/3ds");
 		// Конверт не протекает наружу.
 		expect((op as Record<string, unknown>).Data).toBeUndefined();
 		expect((op as Record<string, unknown>).Links).toBeUndefined();

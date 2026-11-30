@@ -122,7 +122,7 @@ export class PayGatewayClient {
 		method: string,
 		path: string,
 		body?: unknown,
-		init: { headers?: Record<string, string>; signal?: AbortSignal } = {},
+		init: { headers?: Record<string, string>; signal?: AbortSignal; retry?: false } = {},
 	): Promise<T> {
 		const url = `${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
 		const upperMethod = method.toUpperCase();
@@ -155,13 +155,14 @@ export class PayGatewayClient {
 		}
 
 		const baseFetch = this.opts.fetch ?? fetch;
+		const retry = isSigned ? this.retryOptsForSigned : this.retryOpts;
 		const { response, text } = await this.doRequest(baseFetch, url, {
 			method: upperMethod,
 			headers,
 			...(serialized !== undefined ? { body: serialized } : {}),
 			...(init.signal !== undefined ? { signal: init.signal } : {}),
 			...(this.opts.timeoutMs !== undefined ? { timeoutMs: this.opts.timeoutMs } : {}),
-			retry: isSigned ? this.retryOptsForSigned : this.retryOpts,
+			retry: init.retry === false ? null : retry,
 		});
 
 		const trimmed = text.trim();

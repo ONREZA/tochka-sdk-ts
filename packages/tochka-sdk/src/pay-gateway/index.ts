@@ -18,6 +18,7 @@ import {
 	type PayGatewayClientOptions as BaseOptions,
 	PayGatewayClient as TransportClient,
 } from "./client.js";
+import { PayGatewayDigitalRubleTokenizationModule } from "./digital-ruble.js";
 import { PayGatewayInvoicesModule } from "./invoices.js";
 import { PayGatewayPaymentsModule } from "./payments.js";
 import { PayGatewaySbpFunctionalLinksModule } from "./sbp.js";
@@ -35,6 +36,12 @@ export type {
 export { PayGatewayCashRegisterQrcModule } from "./cash-register.js";
 export type { PayGatewayClientOptions } from "./client.js";
 export { DEFAULT_SIGNED_PATHS, PayGatewayClient as PayGatewayTransport } from "./client.js";
+export {
+	type CreateDigitalRubleTokenizationRequest,
+	type CreateDigitalRubleTokenizationResponse,
+	type DigitalRubleTokenizationResult,
+	PayGatewayDigitalRubleTokenizationModule,
+} from "./digital-ruble.js";
 export type { CancelInvoiceRequest, CreateInvoiceRequest, PayGatewayInvoice } from "./invoices.js";
 export { PayGatewayInvoicesModule } from "./invoices.js";
 export { PAY_API_VERSION, sitePath, withQuery } from "./paths.js";
@@ -45,6 +52,7 @@ export {
 	type CardPaymentMethod,
 	type CompletePaymentRequest,
 	type CreatePaymentRequest,
+	type DigitalRubleTokenPaymentMethod,
 	type PayGatewayAmount,
 	type PayGatewayOperation,
 	type PayGatewayPaymentMethod,
@@ -61,6 +69,8 @@ export {
 	type ThreeDsRequirement,
 	type TokenizationCredentials,
 	type TokenizationCredentialsType,
+	type YandexPaymentMethod,
+	type YandexRequirement,
 } from "./payments.js";
 export {
 	type CreateSbpFunctionalLinkRequest,
@@ -114,6 +124,7 @@ export class PayGatewayClient {
 	readonly transport: TransportClient;
 	readonly cardTokens: PayGatewayCardTokensModule;
 	readonly cashRegisterQrc: PayGatewayCashRegisterQrcModule;
+	readonly digitalRubleTokenization: PayGatewayDigitalRubleTokenizationModule;
 	readonly invoices: PayGatewayInvoicesModule;
 	readonly payments: PayGatewayPaymentsModule;
 	readonly sbpFunctionalLinks: PayGatewaySbpFunctionalLinksModule;
@@ -122,6 +133,7 @@ export class PayGatewayClient {
 		this.transport = new TransportClient(opts);
 		this.cardTokens = new PayGatewayCardTokensModule(this.transport);
 		this.cashRegisterQrc = new PayGatewayCashRegisterQrcModule(this.transport);
+		this.digitalRubleTokenization = new PayGatewayDigitalRubleTokenizationModule(this.transport);
 		this.invoices = new PayGatewayInvoicesModule(this.transport);
 		this.payments = new PayGatewayPaymentsModule(this.transport);
 		this.sbpFunctionalLinks = new PayGatewaySbpFunctionalLinksModule(this.transport);

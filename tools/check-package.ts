@@ -101,7 +101,7 @@ try {
 	const consumerSource = `
 import { TochkaClient, type PaymentForSign, type SbpCustomerInfo } from "@onreza/tochka-sdk";
 import { verifyWebhook, type TochkaWebhookEvent } from "@onreza/tochka-sdk/webhooks";
-import { PayGatewayClient, type PayGatewayOperation, type CreateSbpFunctionalLinkRequest } from "@onreza/tochka-sdk/pay-gateway";
+import { PayGatewayClient, type PayGatewayOperation, type CreateSbpFunctionalLinkRequest, type DigitalRubleTokenizationResult } from "@onreza/tochka-sdk/pay-gateway";
 import { TochkaError } from "@onreza/tochka-sdk/errors";
 
 const bank = new TochkaClient({ auth: { sandbox: true } });
@@ -112,6 +112,8 @@ const digital: CreateSbpFunctionalLinkRequest = { ...dynamic, paymentMethods: ["
 
 void gateway.sbpFunctionalLinks.create(dynamic);
 void gateway.cashRegisterQrc.create("site", {});
+void gateway.digitalRubleTokenization.create({ siteUid: "site", paymentToken: { tokenizationPurpose: "Subscription" } });
+const linking: Promise<DigitalRubleTokenizationResult> = gateway.digitalRubleTokenization.getResult("site", "qrc", "NSPK");
 void gateway.payments.retryRefund("site", "payment", "refund", {
   refundMethod: { type: "CARD", pan: "4111111111111111", cvv2: "123", expirationDate: "12/28" },
 });
@@ -129,7 +131,7 @@ function readMainUpdates(payment: PaymentForSign, customer: SbpCustomerInfo): (s
 }
 // @ts-expect-error DYNAMIC codes require an amount, including in published declarations.
 const invalidCode: CreateSbpFunctionalLinkRequest = { siteUid: "site", qrcType: "DYNAMIC" };
-void [bank, staticCode, digital, retryForm, deleted, webhook, readPayment, readMainUpdates, invalidCode, TochkaError];
+void [bank, staticCode, digital, linking, retryForm, deleted, webhook, readPayment, readMainUpdates, invalidCode, TochkaError];
 `;
 	await Bun.write(join(consumerRoot, "consumer.mts"), consumerSource);
 	for (const { path: compilerPath, args } of [
