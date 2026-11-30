@@ -166,6 +166,22 @@ const operation = await pg.payments.create({
 });
 ```
 
+Для привязки счёта цифрового рубля без оплаты вызовите
+`pg.digitalRubleTokenization.create({ siteUid, paymentToken: { tokenizationPurpose } })`
+и передайте покупателю ссылку из `payload`. После подтверждения покупателем вызовите
+`pg.digitalRubleTokenization.getResult(siteUid, qrcId, "NSPK")` с `qrcId` из ответа
+на создание ссылки. При статусе `ACCEPTED` используйте полученный `token` в
+`pg.payments.create` с `paymentMethod: { type: "DIGITAL_RUBLE_TOKEN", token }`.
+При потере ответа на создание ссылки SDK возвращает `TochkaUnknownOutcomeError`
+после одной попытки.
+
+Для оплаты через Яндекс Пэй `pg.payments.create` принимает
+`paymentMethod.type: "YANDEX"`, корзину `cart`, режим `cardCaptureMode` и URL
+возврата `successUrl` и `declineUrl`. Когда требуется переадресация, ссылка на
+оплату приходит в `requirements.paymentUrl`. Объект `requirements` теперь
+описывает оба сценария. Проверяйте наличие `acsUrl` для 3-D Secure или `paymentUrl`
+для Яндекс Пэй перед чтением поля.
+
 Для отклонённых возвратов доступны `pg.payments.createRefundRetryForm(...)`,
 `deleteRefundRetryForm(...)` и `retryRefund(...)`. Последний подписывает тело
 запроса и не повторяется автоматически после сетевой ошибки.

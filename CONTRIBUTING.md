@@ -4,7 +4,7 @@
 
 ## Требования
 
-- [Bun](https://bun.sh) 1.4.4 — рантайм, форматирование, test-раннер и package manager
+- [Bun](https://bun.sh) 1.4.5 — рантайм, форматирование, test-раннер и package manager
 - Node 24+ — инструменты разработки, сборка и поддерживаемый рантайм SDK
 - [cocogitto](https://github.com/cocogitto/cocogitto) для локальной валидации коммитов (опционально, но рекомендуется): `cargo install cocogitto`
 - `lefthook` ставится автоматически через `bun install`

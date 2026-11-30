@@ -143,6 +143,18 @@ export function normalizePayGatewaySpec(document: OpenApiDocument): OpenApiDocum
 		}
 		return target;
 	}
+	// The Yandex variants repeat the base enum, but describe only the YANDEX method.
+	for (const name of ["YandexPaymentMethod", "YandexPaymentMethodResult"]) {
+		const schema = resolveRef(`#/components/schemas/${name}`);
+		if (!isRecord(schema) || !Array.isArray(schema.allOf)) continue;
+		for (const part of schema.allOf) {
+			if (!isRecord(part) || !isRecord(part.properties)) continue;
+			const type = part.properties.type;
+			if (isRecord(type) && Array.isArray(type.enum) && type.enum.includes("YANDEX")) {
+				type.enum = ["YANDEX"];
+			}
+		}
+	}
 	// An unconstrained allOf base must not become Record<string, never> and reject child fields.
 	visitSchemas(normalized, (schema) => {
 		if (!Array.isArray(schema.allOf)) return;

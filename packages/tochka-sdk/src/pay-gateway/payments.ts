@@ -6,6 +6,7 @@ type Schemas = components["schemas"];
 
 export type PayGatewayAmount = Schemas["PaymentAmount"];
 export type ThreeDsRequirement = Schemas["ThreeDSRequirements"];
+export type YandexRequirement = Schemas["YandexRequirements"];
 export type TokenizationCredentials =
 	Schemas["CitCredentialOnFile"] | Schemas["CredentialCaptured"] | Schemas["MitCredentialOnFile"];
 export type TokenizationCredentialsType = TokenizationCredentials["type"];
@@ -14,6 +15,8 @@ export type SavedCardPaymentMethod = Schemas["SavedCardPaymentMethod"];
 export type SbpCustomerPresentedQrPaymentMethod = Schemas["SBPCustomerPresentedQRPaymentMethod"];
 export type SbpTokenPaymentMethod = Schemas["SbpGatewayTokenPaymentMethod"];
 export type SbpNspkTokenPaymentMethod = Schemas["SbpNspkTokenPaymentMethod"];
+export type DigitalRubleTokenPaymentMethod = Schemas["DigitalRubleTokenPaymentMethod"];
+export type YandexPaymentMethod = Schemas["YandexPaymentMethod"];
 export type PayGatewayPaymentMethod = Schemas["CreatePaymentRequestDTO"]["paymentMethod"];
 
 export type PayGatewayOperation = Schemas["PaymentResponseDTO"];

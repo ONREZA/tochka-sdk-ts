@@ -7,8 +7,11 @@ import type {
 } from "../../src/index.js";
 import type {
 	CreateCashRegisterQrcRequest,
+	CreateDigitalRubleTokenizationRequest,
 	CreateSbpFunctionalLinkRequest,
+	DigitalRubleTokenizationResult,
 	PayGatewayOperation,
+	PayGatewayPaymentMethod,
 	RefundRetryRequest,
 	TokenDeactivatedWebhook,
 } from "../../src/pay-gateway/index.js";
@@ -53,6 +56,38 @@ function readDigitalOperation(operation: PayGatewayOperation): string | undefine
 	return undefined;
 }
 
+const digitalRubleTokenization: CreateDigitalRubleTokenizationRequest = {
+	siteUid: "s",
+	paymentToken: { tokenizationPurpose: "Подписка" },
+};
+const digitalRubleToken: PayGatewayPaymentMethod = { type: "DIGITAL_RUBLE_TOKEN", token: "token" };
+const yandex: PayGatewayPaymentMethod = {
+	type: "YANDEX",
+	cardCaptureMode: "AUTO",
+	cart: [{ productId: "p1", title: "Product", quantity: 1, total: 1 }],
+	successUrl: "https://shop.example/success",
+	declineUrl: "https://shop.example/decline",
+};
+// @ts-expect-error Yandex fields alone cannot satisfy a CARD request.
+const invalidCard: PayGatewayPaymentMethod = { ...yandex, type: "CARD" };
+
+function readDigitalRubleToken(result: DigitalRubleTokenizationResult): string | undefined {
+	if (result.status === "ACCEPTED") return result.token;
+	return undefined;
+}
+
+function readPaymentMethod(operation: PayGatewayOperation): string | undefined {
+	if (operation.paymentMethod.type === "CARD") return operation.paymentMethod.maskedPan;
+	if (operation.paymentMethod.type === "YANDEX") return operation.paymentMethod.cardCaptureMode;
+	return undefined;
+}
+
+function readPaymentUrl(operation: PayGatewayOperation): string | undefined {
+	const { requirements } = operation;
+	if (!requirements) return undefined;
+	return "paymentUrl" in requirements ? requirements.paymentUrl : requirements.acsUrl;
+}
+
 function readExistingResponseCaptureMode(
 	config: components["schemas"]["CardConfig"],
 ): "AUTO" | "MANUAL" {
@@ -64,6 +99,8 @@ const permissions: ConsentCreateRequest["permissions"] = [
 	"CreatePaymentForSignMcp",
 	"ReadFeedbackData",
 	"EditFeedbackData",
+	"ManageClicquotData",
+	"ManageInvoiceDataMcp",
 ];
 
 function readMainApiUpdates(
@@ -88,6 +125,13 @@ void [
 	retry,
 	tokenDeactivation,
 	readDigitalOperation,
+	digitalRubleTokenization,
+	digitalRubleToken,
+	yandex,
+	invalidCard,
+	readDigitalRubleToken,
+	readPaymentMethod,
+	readPaymentUrl,
 	readExistingResponseCaptureMode,
 	permissions,
 	readMainApiUpdates,

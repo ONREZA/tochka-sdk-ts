@@ -94,6 +94,7 @@ describe("verifyPayGatewayWebhook", () => {
 			operationId: "digital-operation-1",
 			activationUid: "a1",
 		},
+		{ type: "YANDEX", cardCaptureMode: "AUTO", capturedAmount: money() },
 	] as const) {
 		test(`payment-updated принимает ${paymentMethod.type} и сохраняет результат`, async () => {
 			const { privateKey, publicKey } = await makeKeypair();
@@ -115,12 +116,14 @@ describe("verifyPayGatewayWebhook", () => {
 		});
 	}
 
-	test("digital ruble payment methods validate required and optional fields", async () => {
+	test("digital ruble and Yandex payment methods validate their fields", async () => {
 		const { privateKey, publicKey } = await makeKeypair();
 		for (const paymentMethod of [
 			{ type: "DIGITAL_RUBLE" },
 			{ type: "DIGITAL_RUBLE", qrcId: "q1", operationId: 1 },
 			{ type: "DIGITAL_RUBLE_CASH_REGISTER_QRC", qrcId: "q1" },
+			{ type: "YANDEX", cardCaptureMode: "INVALID", capturedAmount: money() },
+			{ type: "YANDEX", cardCaptureMode: "AUTO", qrcId: "q1" },
 		]) {
 			const jwt = await sign(privateKey, {
 				version: "1.0",
