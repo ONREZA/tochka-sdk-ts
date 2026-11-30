@@ -4,6 +4,17 @@ Changelog ведётся автоматически через
 [release-please](https://github.com/googleapis/release-please) на основе
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.6.0](https://github.com/ONREZA/tochka-sdk-ts/compare/v0.5.1...v0.6.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **tochka-sdk:** Pay Gateway requirements may contain either 3-D Secure fields or a Yandex payment URL. Narrow before reading fields.
+
+### ✨ Features
+
+* **tochka-sdk:** sync API and refresh tooling ([5ed8d32](https://github.com/ONREZA/tochka-sdk-ts/commit/5ed8d32324550027caba68218ed15a6ee465e925))
+
 ## [0.5.1](https://github.com/ONREZA/tochka-sdk-ts/compare/v0.5.0...v0.5.1) (2026-11-01)
 
 
