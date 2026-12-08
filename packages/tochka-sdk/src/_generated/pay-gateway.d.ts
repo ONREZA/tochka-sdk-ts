@@ -2685,6 +2685,8 @@ export type components = {
              * @enum {string}
              */
             cardCaptureMode: "AUTO" | "MANUAL";
+            /** @description Исходная корзина, переданная мерчантом при создании платежа */
+            cart: components["schemas"]["YandexCartItem"][];
             /** @enum {string} */
             type: "YANDEX";
         };
