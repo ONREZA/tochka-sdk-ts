@@ -58,7 +58,7 @@
     "test:integration": "bun test test/sandbox"
   },
   "dependencies": {
-    "jose": "6.2.18",
+    "jose": "6.3.0",
     "openapi-fetch": "0.17.0"
   },
   "devDependencies": {
