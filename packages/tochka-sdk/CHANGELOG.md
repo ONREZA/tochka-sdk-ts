@@ -4,6 +4,17 @@ Changelog ведётся автоматически через
 [release-please](https://github.com/googleapis/release-please) на основе
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.7.0](https://github.com/ONREZA/tochka-sdk-ts/compare/v0.6.0...v0.7.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **tochka-sdk:** Pay Gateway requires paymentMethod.cart in Yandex Pay results and rejects YANDEX payment-updated webhooks without it. Incoming QR payment webhooks can represent digital ruble payments. Narrow by paymentType before using SBP-only fields. Acquiring webhooks can now report the digitalRuble payment type.
+
+### ✨ Features
+
+* **tochka-sdk:** sync api and refresh tooling ([#48](https://github.com/ONREZA/tochka-sdk-ts/issues/48)) ([fe0e7c1](https://github.com/ONREZA/tochka-sdk-ts/commit/fe0e7c151c69c00794180279e16289bd4f77705f))
+
 ## [0.6.0](https://github.com/ONREZA/tochka-sdk-ts/compare/v0.5.1...v0.6.0) (2026-11-30)
 
 
