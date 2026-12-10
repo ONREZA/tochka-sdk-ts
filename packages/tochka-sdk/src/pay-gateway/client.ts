@@ -293,11 +293,12 @@ export class PayGatewayClient {
 			} catch (err) {
 				const aborted = isAbortError(err) || ac.signal.aborted || opts.signal?.aborted;
 				if (aborted || !retry || !retry.retryOnNetworkError || attempt >= maxAttempts) {
-					const message = `PayGateway network error after ${attempt} attempt(s): ${(err as Error).message}`;
-					const details = { url, method: opts.method, cause: err };
 					if (opts.signal?.aborted && isReadOnlyMethod(opts.method)) {
-						throw opts.signal.reason ?? err;
+						throw opts.signal.reason;
 					}
+					const detail = err instanceof Error ? `: ${err.message}` : "";
+					const message = `PayGateway network error after ${attempt} attempt(s)${detail}`;
+					const details = { url, method: opts.method, cause: err };
 					throw isReadOnlyMethod(opts.method)
 						? new TochkaNetworkError(message, details)
 						: new TochkaUnknownOutcomeError(

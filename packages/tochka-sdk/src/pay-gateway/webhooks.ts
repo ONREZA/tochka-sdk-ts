@@ -206,6 +206,7 @@ function assertPaymentMethod(value: unknown): void {
 		case "YANDEX":
 			assertEnum(value, "cardCaptureMode", ["AUTO", "MANUAL"]);
 			assertMoney(value.capturedAmount, "paymentMethod.capturedAmount");
+			assertYandexCart(value.cart);
 			break;
 		case "SBP_CASH_REGISTER_QRC":
 		case "DIGITAL_RUBLE_CASH_REGISTER_QRC":
@@ -217,6 +218,17 @@ function assertPaymentMethod(value: unknown): void {
 	if (value.type === "DIGITAL_RUBLE" || value.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC") {
 		assertOptionalString(value, "operationId");
 		assertOptionalString(value, "merchantQrcId");
+	}
+}
+
+function assertYandexCart(value: unknown): void {
+	if (!Array.isArray(value)) throw shapeError("Expected paymentMethod.cart to be an array");
+	for (const item of value) {
+		assertRecord(item, "paymentMethod.cart item");
+		assertStrings(item, ["productId", "title"]);
+		if (!Number.isFinite(item.quantity) || !Number.isFinite(item.total)) {
+			throw shapeError("Expected paymentMethod.cart item quantity and total to be numbers");
+		}
 	}
 }
 

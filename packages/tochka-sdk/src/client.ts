@@ -173,17 +173,15 @@ export class TochkaClient {
 		const baseUrl =
 			options.baseUrl ?? (this.isSandbox ? TOCHKA_BASE_URL_SANDBOX : TOCHKA_BASE_URL_PROD);
 
-		const baseFetch = options.fetch ?? fetch;
-		const effectiveFetch =
-			options.retry === false
-				? baseFetch
-				: makeRetryingFetch(resolveRetryOptions(options.retry), baseFetch);
+		const retryOptions = resolveRetryOptions(
+			options.retry === false ? { maxAttempts: 1 } : options.retry,
+		);
 
 		this.rawFetch = buildFetchClient({
 			baseUrl,
 			auth: this.provider,
 			customerCode: options.customerCode,
-			fetch: effectiveFetch,
+			fetch: makeRetryingFetch(retryOptions, options.fetch),
 			headers: options.headers,
 			userAgent: options.userAgent,
 			timeoutMs: options.timeoutMs,

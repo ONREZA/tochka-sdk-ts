@@ -181,6 +181,9 @@ const operation = await pg.payments.create({
 оплату приходит в `requirements.paymentUrl`. Объект `requirements` теперь
 описывает оба сценария. Проверяйте наличие `acsUrl` для 3-D Secure или `paymentUrl`
 для Яндекс Пэй перед чтением поля.
+В результате платежа и в webhook `payment-updated` для `YANDEX` поле
+`paymentMethod.cart` содержит исходную корзину. Webhook без этого поля
+отклоняется с причиной `payload_shape`.
 
 Для отклонённых возвратов доступны `pg.payments.createRefundRetryForm(...)`,
 `deleteRefundRetryForm(...)` и `retryRefund(...)`. Последний подписывает тело

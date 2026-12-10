@@ -42,7 +42,12 @@ export class InMemoryTokenStore implements TokenStore {
 	}
 }
 
-const inflightRefreshes = new WeakMap<TokenStore, Map<string, Promise<OAuthTokens>>>();
+interface TokenUpdate {
+	tokens: OAuthTokens;
+	refreshed: boolean;
+}
+
+const inflightUpdates = new WeakMap<TokenStore, Map<string, Promise<TokenUpdate>>>();
 
 /**
  * Провайдер со статическим access-токеном. Используется когда токен получен
@@ -135,64 +140,65 @@ export class OAuthAuth implements AuthProvider {
 
 	/** Явно получить актуальный access-токен. Запускает refresh при необходимости. */
 	async getAccessToken(): Promise<string> {
-		const stored = await this.loadTokens();
-		const now = Date.now();
-		if (stored && stored.expiresAt - this.refreshAheadMs > now) return stored.accessToken;
-		const fresh = await this.refresh(stored, false);
+		const stored = await this.readTokens();
+		if (stored && this.isFresh(stored)) return stored.accessToken;
+		const fresh = await this.updateTokens(stored, false);
 		return fresh.accessToken;
 	}
 
 	/** Принудительно обновить токены. */
 	async forceRefresh(): Promise<OAuthTokens> {
-		const stored = await this.loadTokens();
-		return this.refresh(stored, true);
+		const stored = await this.readTokens();
+		return this.updateTokens(stored, true);
 	}
 
-	private async loadTokens(): Promise<OAuthTokens | null> {
+	private isFresh(tokens: OAuthTokens): boolean {
+		return tokens.expiresAt - this.refreshAheadMs > Date.now();
+	}
+
+	private async readTokens(): Promise<OAuthTokens | null> {
 		const stored = await this.store.get(this.storeKey);
 		if (stored) {
 			validateOAuthTokens(stored, `TokenStore[${this.storeKey}]`);
 			this.initialTokens = null;
-			return stored;
 		}
-		if (this.initialTokens) {
-			const initial = this.initialTokens;
-			await this.store.set(this.storeKey, initial);
-			this.initialTokens = null;
-			return initial;
-		}
-		return null;
+		return stored;
 	}
 
-	private async refresh(stored: OAuthTokens | null, force: boolean): Promise<OAuthTokens> {
-		let byKey = inflightRefreshes.get(this.store);
+	private async updateTokens(stored: OAuthTokens | null, force: boolean): Promise<OAuthTokens> {
+		let byKey = inflightUpdates.get(this.store);
 		if (!byKey) {
 			byKey = new Map();
-			inflightRefreshes.set(this.store, byKey);
+			inflightUpdates.set(this.store, byKey);
 		}
-		const existing = byKey.get(this.storeKey);
-		if (existing) return existing;
-
-		const refresh = this.refreshLatest(stored, force).then((tokens) => {
-			this.initialTokens = null;
-			return tokens;
-		});
-		byKey.set(this.storeKey, refresh);
-		try {
-			return await refresh;
-		} finally {
-			if (byKey.get(this.storeKey) === refresh) byKey.delete(this.storeKey);
+		let pending = byKey.get(this.storeKey);
+		let fallback = stored;
+		if (!pending && !fallback && !this.initialTokens && this.mode === "authorization_code") {
+			// An empty store cannot refresh this provider, but another one may be seeding it.
+			fallback = await this.readTokens();
+			pending = byKey.get(this.storeKey);
+			if (!pending && !fallback) return this.doRefresh(null);
 		}
+		if (!pending) {
+			pending = this.updateLatest(fallback, force).finally(() => byKey.delete(this.storeKey));
+			byKey.set(this.storeKey, pending);
+		}
+		const { tokens, refreshed } = await pending;
+		this.initialTokens = null;
+		// A shared load may return a live token according to another instance's refresh threshold.
+		if (!refreshed && (force || !this.isFresh(tokens))) return this.updateTokens(tokens, force);
+		return tokens;
 	}
 
-	private async refreshLatest(fallback: OAuthTokens | null, force: boolean): Promise<OAuthTokens> {
-		const latest = await this.store.get(this.storeKey);
-		if (latest) {
-			validateOAuthTokens(latest, `TokenStore[${this.storeKey}]`);
-			if (!force && latest.expiresAt - this.refreshAheadMs > Date.now()) return latest;
-			return this.doRefresh(latest);
+	private async updateLatest(fallback: OAuthTokens | null, force: boolean): Promise<TokenUpdate> {
+		let tokens = (await this.readTokens()) ?? fallback;
+		if (!tokens && this.initialTokens) {
+			tokens = this.initialTokens;
+			await this.store.set(this.storeKey, tokens);
+			this.initialTokens = null;
 		}
-		return this.doRefresh(fallback);
+		if (!force && tokens && this.isFresh(tokens)) return { tokens, refreshed: false };
+		return { tokens: await this.doRefresh(tokens), refreshed: true };
 	}
 
 	private async doRefresh(stored: OAuthTokens | null): Promise<OAuthTokens> {

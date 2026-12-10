@@ -6,6 +6,95 @@ import { buildFetchClient, makeRetryingFetch } from "../../src/core/http.js";
 import { resolveRetryOptions } from "../../src/core/retry.js";
 import { TochkaNetworkError, TochkaUnknownOutcomeError } from "../../src/errors/index.js";
 
+describe("TochkaClient with retries disabled", () => {
+	test.each([
+		["network failure", new TypeError("connection closed")],
+		["abort", new DOMException("aborted", "AbortError")],
+		["null rejection", null],
+	])(
+		"reports unknown outcomes for writes that fail before response headers: %s",
+		async (_, failure) => {
+			let calls = 0;
+			const client = TochkaClient.sandbox({
+				retry: false,
+				fetch: (async () => {
+					calls += 1;
+					throw failure;
+				}) as unknown as typeof globalThis.fetch,
+			});
+			const error = await client.acquiring.payments
+				.capture("operation-1")
+				.catch((cause: unknown) => cause);
+			expect(error).toBeInstanceOf(TochkaUnknownOutcomeError);
+			expect(error).toMatchObject({ method: "POST", cause: failure });
+			expect(calls).toBe(1);
+		},
+	);
+
+	test.each([
+		["Error", new Error("read cancelled")],
+		["null", null],
+	])("preserves a read abort with %s reason", async (_, reason) => {
+		const abort = new AbortController();
+		let calls = 0;
+		const client = TochkaClient.sandbox({
+			retry: false,
+			fetch: (async () => {
+				calls += 1;
+				abort.abort(reason);
+				throw reason;
+			}) as unknown as typeof globalThis.fetch,
+		});
+		await expect(
+			client.rawFetch.GET("/open-banking/v1.0/accounts", { signal: abort.signal }),
+		).rejects.toBe(reason);
+		expect(calls).toBe(1);
+	});
+
+	test("sends a read once on a retryable HTTP status", async () => {
+		let calls = 0;
+		const client = TochkaClient.sandbox({
+			retry: false,
+			fetch: (async () => {
+				calls += 1;
+				return Response.json({}, { status: 503, headers: { "Retry-After": "0" } });
+			}) as unknown as typeof globalThis.fetch,
+		});
+		await expect(client.accounts.list()).rejects.toMatchObject({ status: 503 });
+		expect(calls).toBe(1);
+	});
+});
+
+describe("TochkaClient telemetry", () => {
+	test.each(["synchronous throws", "asynchronous rejections"])(
+		"preserves a successful write through telemetry %s",
+		async (failure) => {
+			const events: string[] = [];
+			const fail = (): Promise<void> => {
+				const error = new Error("telemetry unavailable");
+				if (failure === "synchronous throws") throw error;
+				return Promise.reject(error);
+			};
+			const client = TochkaClient.sandbox({
+				fetch: (async () => {
+					events.push("fetch");
+					return Response.json({ Data: { result: true } });
+				}) as unknown as typeof globalThis.fetch,
+				onRequest() {
+					events.push("request");
+					return fail();
+				},
+				onResponse() {
+					events.push("response");
+					return fail();
+				},
+			});
+			expect(await client.acquiring.payments.capture("operation-1")).toBe(true);
+			expect(events).toEqual(["request", "fetch", "response"]);
+		},
+	);
+});
+
 describe("buildFetchClient", () => {
 	test.each([
 		(timeoutMs: number) => new TochkaClient({ auth: { sandbox: true }, timeoutMs }),

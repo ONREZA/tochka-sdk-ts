@@ -164,7 +164,11 @@ function timeoutMiddleware(timeoutMs: number | undefined): Middleware {
 		async onError({ request, error }) {
 			const state = timeoutStates.get(request);
 			clearRequestTimeout(request);
-			if (!state?.timedOut) return;
+			if (!state?.timedOut) {
+				// openapi-fetch treats a falsy error as a recovered request.
+				if (request.signal.aborted && !error) throw error;
+				return;
+			}
 			const message = `Request timed out after ${timeoutMs}ms`;
 			const details = { url: request.url, method: request.method, cause: error };
 			return isReadOnlyMethod(request.method)
@@ -224,13 +228,13 @@ function telemetryMiddleware(init: TochkaFetchInit): Middleware | null {
 	return {
 		async onRequest({ request }) {
 			startTimes.set(request, performance.now());
-			onReq?.({ method: request.method, url: request.url });
+			reportTelemetry(onReq, { method: request.method, url: request.url });
 			return request;
 		},
 		async onResponse({ request, response }) {
 			const start = startTimes.get(request) ?? performance.now();
 			startTimes.delete(request);
-			onRes?.({
+			reportTelemetry(onRes, {
 				method: request.method,
 				url: request.url,
 				status: response.status,
@@ -239,6 +243,16 @@ function telemetryMiddleware(init: TochkaFetchInit): Middleware | null {
 			return response;
 		},
 	};
+}
+
+function reportTelemetry<Info>(callback: ((info: Info) => void) | undefined, info: Info): void {
+	if (!callback) return;
+	try {
+		const result = callback(info);
+		if (result !== undefined) void Promise.resolve(result).catch(() => undefined);
+	} catch {
+		// Telemetry failures must not affect the request outcome.
+	}
 }
 
 /**
@@ -260,7 +274,7 @@ export function makeRetryingFetch(
 		const method = (requestTemplate?.method ?? init?.method ?? "GET").toUpperCase();
 		const signal: AbortSignal | undefined = requestTemplate?.signal ?? init?.signal ?? undefined;
 		if (signal?.aborted) {
-			throw signal.reason ?? new DOMException("Aborted", "AbortError");
+			throw signal.reason;
 		}
 		const mayRetry = isRetryableMethod(method, opts);
 		const maxAttempts = mayRetry ? opts.maxAttempts : 1;
@@ -277,9 +291,10 @@ export function makeRetryingFetch(
 			} catch (err) {
 				const aborted = isAbortError(err) || signal?.aborted;
 				if (aborted || !opts.retryOnNetworkError || attempt >= maxAttempts) {
-					const message = `Network error after ${attempt} attempt(s): ${(err as Error).message}`;
+					if (aborted && isReadOnlyMethod(method)) throw signal?.aborted ? signal.reason : err;
+					const detail = err instanceof Error ? `: ${err.message}` : "";
+					const message = `Network error after ${attempt} attempt(s)${detail}`;
 					const details = { url, method, cause: err };
-					if (aborted && isReadOnlyMethod(method)) throw signal?.reason ?? err;
 					throw isReadOnlyMethod(method)
 						? new TochkaNetworkError(message, details)
 						: new TochkaUnknownOutcomeError(

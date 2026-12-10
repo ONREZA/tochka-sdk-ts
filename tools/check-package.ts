@@ -124,6 +124,7 @@ const webhook: Promise<TochkaWebhookEvent> = verifyWebhook("signed-jwt");
 function readPayment(operation: PayGatewayOperation): string | undefined {
   if (operation.paymentMethod.type === "DIGITAL_RUBLE") return operation.paymentMethod.operationId;
   if (operation.paymentMethod.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC") return operation.paymentMethod.activationUid;
+  if (operation.paymentMethod.type === "YANDEX") return operation.paymentMethod.cart[0]?.productId;
   return undefined;
 }
 function readMainUpdates(payment: PaymentForSign, customer: SbpCustomerInfo): (string | undefined)[] {
