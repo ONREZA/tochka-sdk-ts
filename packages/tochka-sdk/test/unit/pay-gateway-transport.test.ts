@@ -227,7 +227,7 @@ test("PayGateway: an over-budget header does not hide an unread mutation respons
 
 test("PayGateway: aborting an allowed server wait preserves the caller reason", async () => {
 	const controller = new AbortController();
-	const reason = new Error("cancel retry wait");
+	const reason = null;
 	const client = new PayGatewayClient({
 		token: "jwt",
 		baseUrl: "https://pay.example",
@@ -240,4 +240,20 @@ test("PayGateway: aborting an allowed server wait preserves the caller reason", 
 	await expect(
 		client.request("GET", "/read", undefined, { signal: controller.signal }),
 	).rejects.toBe(reason);
+});
+
+test("PayGateway: a pre-aborted write preserves a null reason without dispatch", async () => {
+	let calls = 0;
+	const client = new PayGatewayClient({
+		token: "jwt",
+		baseUrl: "https://pay.example",
+		fetch: (async () => {
+			calls += 1;
+			return Response.json({});
+		}) as unknown as typeof globalThis.fetch,
+	});
+	await expect(
+		client.request("DELETE", "/write", undefined, { signal: AbortSignal.abort(null) }),
+	).rejects.toBeNull();
+	expect(calls).toBe(0);
 });

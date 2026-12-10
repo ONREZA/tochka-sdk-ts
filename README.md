@@ -120,10 +120,10 @@ app.post("/webhook", async (req, res) => {
 		const event = await verifyWebhook(rawBody);
 		switch (event.webhookType) {
 			case "incomingSbpPayment":
-				console.log("SBP:", event.amount, event.payerName);
+				console.log("QR:", event.amount, event.paymentType ?? "sbpPayment");
 				break;
 			case "acquiringInternetPayment":
-				console.log("Card:", event.amount, event.paymentType);
+				console.log("Acquiring:", event.amount, event.paymentType);
 				break;
 			case "customWebhook":
 				console.log("Custom:", event);
@@ -139,6 +139,12 @@ app.post("/webhook", async (req, res) => {
 	}
 });
 ```
+
+Для `incomingSbpPayment` значение `paymentType: "drPayment"` обозначает оплату
+цифровым рублём и даёт доступ к `drClientId`. Перед чтением `payerMobileNumber`
+проверьте `event.paymentType !== "drPayment"`. Обычные события СБП приходят с
+`"sbpPayment"` или без `paymentType`. В `acquiringInternetPayment` для цифрового
+рубля используется `paymentType: "digitalRuble"`.
 
 ### Pay Gateway (PCI-шлюз)
 

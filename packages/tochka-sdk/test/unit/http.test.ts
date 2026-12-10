@@ -65,6 +65,135 @@ describe("TochkaClient with retries disabled", () => {
 	});
 });
 
+test("forCustomer uses its bound code after merging case-insensitive headers", async () => {
+	const requests: Headers[] = [];
+	const client = new TochkaClient({
+		auth: {
+			custom: { getHeaders: () => ({ Authorization: "Bearer test", customerCode: "auth" }) },
+		},
+		baseUrl: "https://api.example.test",
+		headers: {
+			CustomerCode: "old",
+			customerCode: "duplicate",
+			accept: "application/vnd.test+json",
+		},
+		fetch: (async (request: Request) => {
+			requests.push(request.headers);
+			return Response.json({ Data: {} });
+		}) as unknown as typeof globalThis.fetch,
+	});
+	await client.forCustomer("customer-a").customers.get();
+	await client.forCustomer("customer-b").customers.get();
+	expect(requests.map((headers) => headers.get("CustomerCode"))).toEqual([
+		"customer-a",
+		"customer-b",
+	]);
+	expect(requests[0]?.get("Authorization")).toBe("Bearer test");
+	expect(requests[0]?.get("Accept")).toBe("application/vnd.test+json");
+});
+
+test.each([{}, { result: "false" }, { result: null }])(
+	"capture rejects a malformed boolean result: %j",
+	async (Data) => {
+		const client = TochkaClient.sandbox({
+			fetch: (async () => Response.json({ Data })) as unknown as typeof globalThis.fetch,
+		});
+		await expect(client.acquiring.payments.capture("operation-1")).rejects.toThrow(
+			/boolean Data\.result/,
+		);
+	},
+);
+
+test("capture preserves a false boolean result", async () => {
+	const client = TochkaClient.sandbox({
+		fetch: (async () =>
+			Response.json({ Data: { result: false } })) as unknown as typeof globalThis.fetch,
+	});
+	expect(await client.acquiring.payments.capture("operation-1")).toBe(false);
+});
+
+test("an interrupted HTTP error body leaves a write outcome unknown", async () => {
+	const failure = new Error("body interrupted");
+	let calls = 0;
+	const client = TochkaClient.sandbox({
+		fetch: (async () => {
+			calls += 1;
+			return new Response(new ReadableStream({ start: (stream) => stream.error(failure) }), {
+				status: 503,
+				headers: { "Retry-After": "3600" },
+			});
+		}) as unknown as typeof globalThis.fetch,
+	});
+	await expect(client.acquiring.payments.capture("operation-1")).rejects.toMatchObject({
+		name: "TochkaUnknownOutcomeError",
+		method: "POST",
+		cause: failure,
+	});
+	expect(calls).toBe(1);
+});
+
+test.each([200, 503])("preserves a null caller abort while reading HTTP %d", async (status) => {
+	const controller = new AbortController();
+	const started = Promise.withResolvers<void>();
+	const client = TochkaClient.sandbox({
+		retry: false,
+		fetch: (async (request: Request) =>
+			new Response(
+				new ReadableStream({
+					start(stream) {
+						request.signal.addEventListener(
+							"abort",
+							() => stream.error(new Error("read aborted")),
+							{
+								once: true,
+							},
+						);
+						started.resolve();
+					},
+				}),
+				{ status },
+			)) as unknown as typeof globalThis.fetch,
+	});
+	const operation = client.rawFetch.GET("/open-banking/v1.0/accounts", {
+		signal: controller.signal,
+	});
+	await started.promise;
+	controller.abort(null);
+	await expect(operation).rejects.toBeNull();
+});
+
+test.each(["Tochka API", "Pay Gateway"])(
+	"%s preserves the unknown write outcome when network backoff is cancelled",
+	async (api) => {
+		const controller = new AbortController();
+		const failure = new Error("connection failed before a reply");
+		const retry = { retryableMethods: new Set(["POST"]), initialDelayMs: 200, jitter: false };
+		let calls = 0;
+		const fetch = (async () => {
+			calls += 1;
+			setTimeout(() => controller.abort(new Error("cancel retry wait")), 0);
+			throw failure;
+		}) as unknown as typeof globalThis.fetch;
+		const operation =
+			api === "Tochka API"
+				? TochkaClient.sandbox({ retry, fetch }).rawFetch.POST(
+						"/acquiring/v1.0/payments/{operationId}/capture",
+						{ params: { path: { operationId: "operation-1" } }, signal: controller.signal },
+					)
+				: new PayGatewayClient({
+						token: "jwt",
+						baseUrl: "https://pay.example",
+						retry,
+						fetch,
+					}).request("POST", "/unsigned-mutation", {}, { signal: controller.signal });
+		await expect(operation).rejects.toMatchObject({
+			name: "TochkaUnknownOutcomeError",
+			cause: failure,
+		});
+		expect(calls).toBe(1);
+	},
+);
+
 describe("TochkaClient telemetry", () => {
 	test.each(["synchronous throws", "asynchronous rejections"])(
 		"preserves a successful write through telemetry %s",

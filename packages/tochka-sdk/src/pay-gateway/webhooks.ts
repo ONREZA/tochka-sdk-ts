@@ -3,7 +3,7 @@
  * подписи payload валидируется по дискриминаторам официальной OpenAPI.
  */
 
-import type { components } from "../_generated/pay-gateway.js";
+import type { components, paths } from "../_generated/pay-gateway.js";
 import {
 	type VerifyWebhookOptions,
 	verifyWebhookJwt,
@@ -14,6 +14,9 @@ export type { VerifyWebhookOptions, WebhookVerificationReason } from "../webhook
 export { WebhookVerificationError } from "../webhooks/verify-core.js";
 
 type Schemas = components["schemas"];
+type NotificationPath = Extract<keyof paths, `/merchant-notifications-url/${string}`>;
+type GatewayNotification =
+	paths[NotificationPath]["post"]["requestBody"]["content"]["application/json"];
 
 /** Источник причины отклонения операции. */
 export type PayGatewayReasonSource =
@@ -60,40 +63,53 @@ export type CaptureUpdatedWebhook = Schemas["CaptureUpdatedNotification"];
 export type RefundUpdatedWebhook = Schemas["RefundUpdatedNotification"];
 export type TokenDeactivatedWebhook = Schemas["TokenDeactivationNotification"];
 
+type OperationNotification = PaymentUpdatedWebhook | CaptureUpdatedWebhook | RefundUpdatedWebhook;
+
 /** Дискриминированный union всех webhook-событий Pay Gateway. */
 export type PayGatewayWebhookEvent =
-	| SbpTokenIssuedWebhook
-	| SbpTokenDeclinedWebhook
-	| PaymentUpdatedWebhook
-	| CaptureUpdatedWebhook
-	| RefundUpdatedWebhook
-	| TokenDeactivatedWebhook;
+	SbpTokenIssuedWebhook | SbpTokenDeclinedWebhook | OperationNotification | TokenDeactivatedWebhook;
 
 export type PayGatewayWebhookEventName = PayGatewayWebhookEvent["event"];
 
-const PAYLOAD_TYPES: Readonly<Record<PayGatewayWebhookEventName, string>> = {
+const PAYLOAD_TYPES = {
 	"sbp-token-issued": "sbp-tokenization-decision",
 	"sbp-token-declined": "sbp-tokenization-decision",
 	"payment-updated": "payment",
 	"capture-updated": "capture",
 	"refund-updated": "refund",
 	"token-deactivated": "card-token-deactivation",
+} satisfies {
+	[Notification in GatewayNotification as Notification["event"]]: Notification["payloadType"];
 };
 
-const PAYMENT_METHOD_TYPES = [
-	"CARD",
-	"SBP_CUSTOMER_PRESENTED_QR",
-	"SBP",
-	"SBP_TOKEN",
-	"SAVED_CARD",
-	"SBP_CASH_REGISTER_QRC",
-	"DIGITAL_RUBLE",
-	"DIGITAL_RUBLE_CASH_REGISTER_QRC",
-	"YANDEX",
-] as const;
-const REFUND_METHOD_TYPES = PAYMENT_METHOD_TYPES.filter(
-	(type) => type !== "SAVED_CARD" && type !== "YANDEX",
-);
+const PAYMENT_METHOD_TYPES = Object.keys({
+	CARD: true,
+	SBP_CUSTOMER_PRESENTED_QR: true,
+	SBP: true,
+	SBP_TOKEN: true,
+	SAVED_CARD: true,
+	SBP_CASH_REGISTER_QRC: true,
+	DIGITAL_RUBLE: true,
+	DIGITAL_RUBLE_CASH_REGISTER_QRC: true,
+	YANDEX: true,
+} satisfies Record<PaymentUpdatedWebhook["payload"]["paymentMethod"]["type"], true>);
+const REFUND_METHOD_TYPES = Object.keys({
+	CARD: true,
+	SBP_CUSTOMER_PRESENTED_QR: true,
+	SBP: true,
+	SBP_TOKEN: true,
+	SBP_CASH_REGISTER_QRC: true,
+	DIGITAL_RUBLE: true,
+	DIGITAL_RUBLE_CASH_REGISTER_QRC: true,
+} satisfies Record<
+	NonNullable<RefundUpdatedWebhook["payload"]["refundMethodResult"]>["type"],
+	true
+>);
+const STATUS_VALUES = Object.keys({
+	COMPLETED: true,
+	DECLINED: true,
+	WAITING: true,
+} satisfies Record<OperationNotification["payload"]["status"]["value"], true>);
 
 /** Проверить подпись и распарсить webhook Pay Gateway. */
 export async function verifyPayGatewayWebhook(
@@ -105,7 +121,7 @@ export async function verifyPayGatewayWebhook(
 	if (typeof event !== "string" || !Object.hasOwn(PAYLOAD_TYPES, event)) {
 		throw shapeError(`Unknown or missing Pay Gateway webhook event: ${JSON.stringify(event)}`);
 	}
-	const eventName = event as PayGatewayWebhookEventName;
+	const eventName: PayGatewayWebhookEventName = event as keyof typeof PAYLOAD_TYPES;
 	if (payload.payloadType !== PAYLOAD_TYPES[eventName]) {
 		throw shapeError(`Expected payloadType=${PAYLOAD_TYPES[eventName]} for event=${eventName}`);
 	}
@@ -234,7 +250,7 @@ function assertYandexCart(value: unknown): void {
 
 function assertStatus(value: unknown): void {
 	assertRecord(value, "status");
-	assertEnum(value, "value", ["COMPLETED", "DECLINED", "WAITING"]);
+	assertEnum(value, "value", STATUS_VALUES);
 	assertString(value, "changedDateTime");
 	if (value.value === "DECLINED") {
 		assertStrings(value, ["reasonCode", "reasonMessage", "reasonSource"]);

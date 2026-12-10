@@ -417,6 +417,88 @@ describe("OAuthAuth — TokenStore", () => {
 		expect(counter.n).toBe(1);
 	});
 
+	test("client_credentials uses a concurrent peer's live seed before starting a grant", async () => {
+		const saved = new InMemoryTokenStore();
+		const store: TokenStore = {
+			async get(key) {
+				return saved.get(key);
+			},
+			async set(key, tokens) {
+				saved.set(key, tokens);
+			},
+		};
+		const { fetch, counter } = stubFetch(() => new Response(null, { status: 503 }));
+		const options = {
+			clientId: "cid",
+			clientSecret: "sec",
+			mode: "client_credentials" as const,
+			store,
+			fetch,
+		};
+		const initial = {
+			accessToken: "initial-at",
+			tokenType: "bearer",
+			expiresAt: Date.now() + 120_000,
+		};
+		const unseeded = new OAuthAuth(options);
+		const seeded = new OAuthAuth({ ...options, tokens: initial });
+
+		expect(await Promise.all([unseeded.getAccessToken(), seeded.getAccessToken()])).toEqual([
+			"initial-at",
+			"initial-at",
+		]);
+		expect(saved.get("oauth:cid")).toEqual(initial);
+		expect(counter.n).toBe(0);
+	});
+
+	test.each(["seed", "grant"])(
+		"reads a published token while a concurrent %s is waiting for the store",
+		async (operation) => {
+			const saved = new InMemoryTokenStore();
+			const initial = {
+				accessToken: "seed-at",
+				tokenType: "bearer",
+				expiresAt: Date.now() + 120_000,
+			};
+			const isGrant = operation === "grant";
+			if (isGrant) saved.set("oauth:cid", { ...initial, accessToken: "old-at" });
+
+			const published = Promise.withResolvers<void>();
+			const acknowledge = Promise.withResolvers<void>();
+			const store: TokenStore = {
+				get(key) {
+					return saved.get(key);
+				},
+				async set(key, tokens) {
+					saved.set(key, tokens);
+					published.resolve();
+					await acknowledge.promise;
+				},
+			};
+			const { fetch, counter } = stubFetch(() => tokenResponse());
+			const options = {
+				clientId: "cid",
+				clientSecret: "sec",
+				mode: "client_credentials" as const,
+				store,
+				fetch,
+			};
+			const writer = new OAuthAuth({ ...options, tokens: initial });
+			const reader = new OAuthAuth(options);
+			const writing = isGrant ? writer.forceRefresh() : writer.getAccessToken();
+			await published.promise;
+			const refreshing = isGrant ? undefined : reader.forceRefresh();
+			try {
+				expect(await reader.getAccessToken()).toBe(isGrant ? "at-new" : "seed-at");
+				expect(counter.n).toBe(isGrant ? 1 : 0);
+			} finally {
+				acknowledge.resolve();
+				await Promise.all([writing, refreshing]);
+			}
+			expect(counter.n).toBe(1);
+		},
+	);
+
 	test.each(["forceRefresh", "earlier refresh threshold"])(
 		"refreshes a live seed with %s",
 		async (strategy) => {

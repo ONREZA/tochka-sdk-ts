@@ -87,6 +87,23 @@ describe("createBodySigner", () => {
 		await expect(createBodySigner(ecKey.privateKey)).rejects.toThrow(/expected RSA/);
 	});
 
+	test.each([
+		{ name: "RSASSA-PKCS1-v1_5", hash: "SHA-384" },
+		{ name: "RSA-PSS", hash: "SHA-256" },
+	])("rejects incompatible signing keys at creation: %j", async (algorithm) => {
+		const { privateKey } = (await crypto.subtle.generateKey(
+			{ ...algorithm, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+			false,
+			["sign", "verify"],
+		)) as CryptoKeyPair;
+		await expect(createBodySigner(privateKey)).rejects.toThrow(/RSASSA-PKCS1-v1_5.*SHA-256/);
+	});
+
+	test("rejects a public key before signing", async () => {
+		const { publicKey } = await keypair();
+		await expect(createBodySigner(publicKey)).rejects.toThrow(/private.*sign/);
+	});
+
 	test("готовый CryptoKey в качестве input", async () => {
 		const { publicKey } = await keypair();
 		const kp = (await globalThis.crypto.subtle.generateKey(

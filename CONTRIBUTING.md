@@ -6,7 +6,8 @@
 
 - [Bun](https://bun.sh) 1.4.5 — рантайм, форматирование, test-раннер и package manager
 - Node 24+ — инструменты разработки, сборка и поддерживаемый рантайм SDK
-- [cocogitto](https://github.com/cocogitto/cocogitto) для локальной валидации коммитов (опционально, но рекомендуется): `cargo install cocogitto`
+- Для локальных коммитов установите Cocogitto командой `cargo install cocogitto`.
+  Git-хук вызывает `cog` из `PATH`. [Репозиторий Cocogitto](https://github.com/cocogitto/cocogitto)
 - `lefthook` ставится автоматически через `bun install`
 
 Проверки SDK, tests и tools используют TypeScript 7 (`@typescript/native`).
@@ -18,6 +19,7 @@ Consumer types установленного npm-пакета проверяют�
 ```bash
 bun install --frozen-lockfile # изолированные зависимости + git hooks через lefthook
 bun run gen          # генерация типов из обеих OpenAPI-спецификаций
+bun run gen:check    # проверка сгенерированных файлов без записи
 bun run format       # форматирование через bun fmt
 bun run test:changed # затронутые Git-изменениями тесты (локальная быстрая проверка)
 bun run verify       # полный локальный CI-контур, все тесты с --parallel
@@ -115,6 +117,14 @@ Sync публикует PR с regenerated types и семантическим di
 владеет обязательный CI; sync workflow не дублирует весь набор. Если изменившаяся
 схема требует доработки SDK, CI блокирует merge до исправления. Запуски с других
 веток проверяют sync, но не обновляют bot PR.
+
+Сверьте семантический diff из PR бота с публичным API SDK. Если обновление
+нарушает совместимость, перенесите изменения спецификаций и типов в отдельную
+ручную ветку от `main`, внесите нужные правки SDK и откройте свой PR. Ветка
+`sync/openapi` обновляется автоматически. В заголовке ручного PR укажите
+`feat(tochka-sdk)!: …`. В конец описания добавьте футер `BREAKING CHANGE: …` с
+описанием затронутого контракта и шагами миграции. При squash проверьте, что
+заголовок и футер вошли в сообщение коммита.
 
 Защита `main` требует PR, актуальную базовую ветку и успешные проверки `verify`,
 `Package smoke (Node 24.0.0)`, `Lint Commit Messages`. Force-push и удаление `main` запрещены; обходов

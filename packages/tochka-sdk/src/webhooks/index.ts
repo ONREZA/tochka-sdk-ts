@@ -45,6 +45,10 @@ const KNOWN_WEBHOOK_TYPES: ReadonlySet<WebhookType> = new Set<WebhookType>([
 	"customWebhook",
 ]);
 
+const SBP_PAYMENT_TYPE = "sbpPayment";
+const DIGITAL_RUBLE_PAYMENT_TYPE = "drPayment";
+const ACQUIRING_PAYMENT_TYPES = ["card", "sbp", "dolyame", "digitalRuble"] as const;
+
 interface PaymentSide {
 	bankCode: string;
 	bankName: string;
@@ -74,6 +78,7 @@ export interface OutgoingPaymentWebhook extends Omit<IncomingPaymentWebhook, "we
 
 export interface IncomingSbpPaymentWebhook {
 	webhookType: "incomingSbpPayment";
+	paymentType?: typeof SBP_PAYMENT_TYPE;
 	operationId: string;
 	qrcId: string;
 	amount: string;
@@ -84,6 +89,20 @@ export interface IncomingSbpPaymentWebhook {
 	purpose: string;
 	customerCode: string;
 	refTransactionId?: string;
+}
+
+export interface IncomingDigitalRublePaymentWebhook {
+	webhookType: "incomingSbpPayment";
+	paymentType: typeof DIGITAL_RUBLE_PAYMENT_TYPE;
+	drClientId: string;
+	operationId: string;
+	amount: string;
+	customerCode: string;
+	qrcId?: string;
+	payerName?: string;
+	brandName?: string;
+	merchantId?: string;
+	purpose?: string;
 }
 
 export interface IncomingSbpB2BPaymentWebhook {
@@ -103,7 +122,7 @@ export interface AcquiringInternetPaymentWebhook {
 	merchantId: string;
 	status: "AUTHORIZED" | "APPROVED";
 	paymentLinkId?: string;
-	paymentType: "card" | "sbp" | "dolyame";
+	paymentType: (typeof ACQUIRING_PAYMENT_TYPES)[number];
 	consumerId?: string;
 	transactionId?: string;
 	qrcId?: string;
@@ -130,6 +149,7 @@ export type TochkaWebhookEvent =
 	| IncomingPaymentWebhook
 	| OutgoingPaymentWebhook
 	| IncomingSbpPaymentWebhook
+	| IncomingDigitalRublePaymentWebhook
 	| IncomingSbpB2BPaymentWebhook
 	| AcquiringInternetPaymentWebhook
 	| CustomWebhook;
@@ -172,18 +192,7 @@ function assertWebhookShape(payload: Record<string, unknown>): TochkaWebhookEven
 			]);
 			break;
 		case "incomingSbpPayment":
-			assertRequiredStrings(payload, [
-				"operationId",
-				"qrcId",
-				"amount",
-				"payerMobileNumber",
-				"payerName",
-				"brandName",
-				"merchantId",
-				"purpose",
-				"customerCode",
-			]);
-			assertOptionalString(payload, "refTransactionId");
+			assertIncomingSbpPayment(payload);
 			break;
 		case "incomingSbpB2BPayment":
 			assertRequiredStrings(payload, ["qrcId", "amount", "purpose", "customerCode"]);
@@ -197,7 +206,7 @@ function assertWebhookShape(payload: Record<string, unknown>): TochkaWebhookEven
 				"merchantId",
 			]);
 			assertEnum(payload, "status", ["AUTHORIZED", "APPROVED"]);
-			assertEnum(payload, "paymentType", ["card", "sbp", "dolyame"]);
+			assertEnum(payload, "paymentType", ACQUIRING_PAYMENT_TYPES);
 			for (const field of [
 				"paymentLinkId",
 				"consumerId",
@@ -213,6 +222,28 @@ function assertWebhookShape(payload: Record<string, unknown>): TochkaWebhookEven
 			break;
 	}
 	return payload as unknown as TochkaWebhookEvent;
+}
+
+function assertIncomingSbpPayment(payload: Record<string, unknown>): void {
+	assertRequiredStrings(payload, ["operationId", "amount", "customerCode"]);
+	if (payload.paymentType === DIGITAL_RUBLE_PAYMENT_TYPE) {
+		assertRequiredStrings(payload, ["drClientId"]);
+		for (const field of ["qrcId", "payerName", "brandName", "merchantId", "purpose"]) {
+			assertOptionalString(payload, field);
+		}
+		return;
+	}
+
+	if (payload.paymentType !== undefined) assertEnum(payload, "paymentType", [SBP_PAYMENT_TYPE]);
+	assertRequiredStrings(payload, [
+		"qrcId",
+		"payerMobileNumber",
+		"payerName",
+		"brandName",
+		"merchantId",
+		"purpose",
+	]);
+	assertOptionalString(payload, "refTransactionId");
 }
 
 function assertRecord(value: unknown, path: string): asserts value is Record<string, unknown> {

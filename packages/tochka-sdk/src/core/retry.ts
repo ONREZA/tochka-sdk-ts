@@ -1,3 +1,5 @@
+import { TochkaNetworkError, TochkaUnknownOutcomeError } from "../errors/index.js";
+
 export interface RetryOptions {
 	/** Макс. число попыток, включая первую. Должно быть >= 1. */
 	maxAttempts: number;
@@ -83,10 +85,36 @@ export function parseRetryAfter(header: string | null, _maxMs?: number): number 
 	return null;
 }
 
+export function getResponseRetryDelay(
+	response: Response,
+	attempt: number,
+	maxAttempts: number,
+	opts: RetryOptions | null,
+): number | null {
+	if (!opts || attempt >= maxAttempts || !opts.retryableStatuses.has(response.status)) return null;
+	const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+	if (retryAfter === null) return computeBackoffMs(attempt, opts);
+	return retryAfter <= opts.maxDelayMs ? retryAfter : null;
+}
+
+type TransportErrorDetails = ConstructorParameters<typeof TochkaNetworkError>[1];
+
+export function createTransportError(
+	message: string,
+	details: TransportErrorDetails,
+): TochkaNetworkError {
+	return isReadOnlyMethod(details.method)
+		? new TochkaNetworkError(message, details)
+		: new TochkaUnknownOutcomeError(
+				`${message}. The operation outcome is unknown; do not retry without idempotency.`,
+				details,
+			);
+}
+
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) {
-			reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+			reject(signal.reason);
 			return;
 		}
 		const timer = setTimeout(() => {
@@ -95,10 +123,23 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 		}, ms);
 		const onAbort = () => {
 			clearTimeout(timer);
-			reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+			reject(signal?.reason);
 		};
 		signal?.addEventListener("abort", onAbort, { once: true });
 	});
+}
+
+export async function waitAfterNetworkFailure(
+	delay: number,
+	signal: AbortSignal | undefined,
+	details: TransportErrorDetails,
+): Promise<void> {
+	try {
+		await sleep(delay, signal);
+	} catch (reason) {
+		if (isReadOnlyMethod(details.method)) throw reason;
+		throw createTransportError("Retry canceled after a network failure", details);
+	}
 }
 
 /** `true` если ошибка — результат `AbortController.abort()` от пользователя. */

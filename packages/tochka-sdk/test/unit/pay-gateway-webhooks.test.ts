@@ -298,6 +298,8 @@ describe("verifyPayGatewayWebhook", () => {
 			null,
 			{},
 			{ type: "UNKNOWN" },
+			{ type: "SAVED_CARD" },
+			{ type: "YANDEX" },
 			{ type: "CARD" },
 			{ type: "CARD", isReversal: "false" },
 			{ type: "DIGITAL_RUBLE", operationId: 1 },

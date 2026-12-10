@@ -1,5 +1,7 @@
 import {
 	computeBackoffMs,
+	createTransportError,
+	getResponseRetryDelay,
 	isAbortError,
 	isReadOnlyMethod,
 	isRetryableMethod,
@@ -7,13 +9,9 @@ import {
 	type RetryOptions,
 	resolveRetryOptions,
 	sleep,
+	waitAfterNetworkFailure,
 } from "../core/retry.js";
-import {
-	TochkaError,
-	type TochkaErrorPayload,
-	TochkaNetworkError,
-	TochkaUnknownOutcomeError,
-} from "../errors/index.js";
+import { TochkaError, type TochkaErrorPayload } from "../errors/index.js";
 import { type BodySigner, createBodySigner, type PrivateKeyInput } from "./signature.js";
 
 export interface PayGatewayClientOptions {
@@ -166,18 +164,13 @@ export class PayGatewayClient {
 		});
 
 		const trimmed = text.trim();
-		const ResponseError = isReadOnlyMethod(upperMethod)
-			? TochkaNetworkError
-			: TochkaUnknownOutcomeError;
+		const request = { url, method: upperMethod };
 		let parsed: unknown;
 		if (trimmed === "") {
 			if (response.ok && upperMethod !== "HEAD" && ![204, 205].includes(response.status)) {
-				throw new ResponseError(
+				throw createTransportError(
 					`PayGateway: empty JSON response from ${url} (HTTP ${response.status})`,
-					{
-						url,
-						method: upperMethod,
-					},
+					request,
 				);
 			}
 			parsed = undefined;
@@ -186,9 +179,9 @@ export class PayGatewayClient {
 				parsed = JSON.parse(text);
 			} catch (err) {
 				if (response.ok) {
-					throw new ResponseError(
+					throw createTransportError(
 						`PayGateway: malformed JSON response from ${url} (HTTP ${response.status}): ${(err as Error).message}`,
-						{ url, method: upperMethod, cause: err },
+						{ ...request, cause: err },
 					);
 				}
 				parsed = text;
@@ -207,10 +200,10 @@ export class PayGatewayClient {
 				retryAfterMs: parseRetryAfter(response.headers.get("retry-after")),
 			});
 		}
-		if (response.ok && parsed !== undefined && typeof parsed !== "object") {
-			throw new ResponseError(
+		if (parsed !== undefined && typeof parsed !== "object") {
+			throw createTransportError(
 				`PayGateway: expected JSON object on 2xx, got ${typeof parsed} (status ${response.status})`,
-				{ url, method: upperMethod },
+				request,
 			);
 		}
 		// Успешные ответы pay-gateway приходят в Open Banking-конверте
@@ -255,9 +248,7 @@ export class PayGatewayClient {
 			retry: RetryOptions | null;
 		},
 	): Promise<{ response: Response; text: string }> {
-		if (opts.signal?.aborted) {
-			throw opts.signal.reason ?? new DOMException("Aborted", "AbortError");
-		}
+		opts.signal?.throwIfAborted();
 		const retry = opts.retry;
 		const mayRetry = retry ? isRetryableMethod(opts.method, retry) : false;
 		const maxAttempts = retry && mayRetry ? retry.maxAttempts : 1;
@@ -273,22 +264,17 @@ export class PayGatewayClient {
 				: null;
 			const forwardAbort = () => ac.abort(opts.signal?.reason);
 			opts.signal?.addEventListener("abort", forwardAbort, { once: true });
-			let response: Response;
+			let delay: number;
 			try {
-				response = await fetchImpl(url, {
+				const response = await fetchImpl(url, {
 					method: opts.method,
 					headers: opts.headers,
 					...(opts.body !== undefined ? { body: opts.body } : {}),
 					signal: ac.signal,
 				});
-				const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
-				if (
-					!retry?.retryableStatuses.has(response.status) ||
-					attempt >= maxAttempts ||
-					(retryAfter !== null && retryAfter > retry.maxDelayMs)
-				) {
-					return { response, text: await response.text() };
-				}
+				const retryDelay = getResponseRetryDelay(response, attempt, maxAttempts, retry);
+				if (retryDelay === null) return { response, text: await response.text() };
+				delay = retryDelay;
 				await response.body?.cancel().catch(() => undefined);
 			} catch (err) {
 				const aborted = isAbortError(err) || ac.signal.aborted || opts.signal?.aborted;
@@ -297,24 +283,26 @@ export class PayGatewayClient {
 						throw opts.signal.reason;
 					}
 					const detail = err instanceof Error ? `: ${err.message}` : "";
-					const message = `PayGateway network error after ${attempt} attempt(s)${detail}`;
-					const details = { url, method: opts.method, cause: err };
-					throw isReadOnlyMethod(opts.method)
-						? new TochkaNetworkError(message, details)
-						: new TochkaUnknownOutcomeError(
-								`${message}. The operation outcome is unknown; do not retry without idempotency.`,
-								details,
-							);
+					throw createTransportError(
+						`PayGateway network error after ${attempt} attempt(s)${detail}`,
+						{
+							url,
+							method: opts.method,
+							cause: err,
+						},
+					);
 				}
-				await sleep(computeBackoffMs(attempt, retry), opts.signal);
+				await waitAfterNetworkFailure(computeBackoffMs(attempt, retry), opts.signal, {
+					url,
+					method: opts.method,
+					cause: err,
+				});
 				continue;
 			} finally {
 				if (timer) clearTimeout(timer);
 				opts.signal?.removeEventListener("abort", forwardAbort);
 			}
-			if (!retry) throw new Error("PayGatewayClient.doRequest: unreachable");
-			const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
-			await sleep(retryAfter ?? computeBackoffMs(attempt, retry), opts.signal);
+			await sleep(delay, opts.signal);
 		}
 		throw new Error("PayGatewayClient.doRequest: unreachable");
 	}

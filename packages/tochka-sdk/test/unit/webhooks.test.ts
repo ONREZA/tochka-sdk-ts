@@ -22,27 +22,89 @@ async function sign(
 		.sign(privateKey);
 }
 
+const sbpPayment = {
+	webhookType: "incomingSbpPayment",
+	operationId: "op-1",
+	qrcId: "qr-1",
+	amount: "100.00",
+	payerMobileNumber: "+79999999999",
+	payerName: "Ivan I.",
+	brandName: "Test",
+	merchantId: "MF1",
+	purpose: "test",
+	customerCode: "300123",
+} as const;
+
+const digitalRublePayment = {
+	webhookType: "incomingSbpPayment",
+	paymentType: "drPayment",
+	drClientId: "dr-client-1",
+	operationId: "dr-operation-1",
+	amount: "101.00",
+	customerCode: "300123",
+} as const;
+
 describe("verifyWebhook", () => {
 	test("валидный JWT возвращает типизированный event", async () => {
 		const { privateKey, publicKey } = await makeKeypair();
-		const jwt = await sign(privateKey, {
-			webhookType: "incomingSbpPayment",
-			operationId: "op-1",
-			qrcId: "qr-1",
-			amount: "100.00",
-			payerMobileNumber: "+79999999999",
-			payerName: "Ivan I.",
-			brandName: "Test",
-			merchantId: "MF1",
-			purpose: "test",
-			customerCode: "300123",
-		});
+		const jwt = await sign(privateKey, sbpPayment);
 		const event = await verifyWebhook(jwt, { keySource: { key: publicKey } });
 		expect(event.webhookType).toBe("incomingSbpPayment");
 		if (event.webhookType === "incomingSbpPayment") {
 			expect(event.operationId).toBe("op-1");
 			expect(event.amount).toBe("100.00");
 		}
+	});
+
+	test("incomingSbpPayment accepts explicit SBP payments with an optional refund reference", async () => {
+		const { privateKey, publicKey } = await makeKeypair();
+		const options = { keySource: { key: publicKey } };
+		const payload = { ...sbpPayment, paymentType: "sbpPayment" } as const;
+		expect(await verifyWebhook(await sign(privateKey, payload), options)).toEqual(payload);
+		const valid = { ...payload, refTransactionId: "ref-1" };
+		expect(await verifyWebhook(await sign(privateKey, valid), options)).toEqual(valid);
+	});
+
+	test("incomingSbpPayment accepts the digital ruble form with optional SBP fields omitted", async () => {
+		const { privateKey, publicKey } = await makeKeypair();
+		const jwt = await sign(privateKey, digitalRublePayment);
+		const event = await verifyWebhook(jwt, { keySource: { key: publicKey } });
+		expect(event).toEqual(digitalRublePayment);
+		if (event.webhookType !== "incomingSbpPayment" || event.paymentType !== "drPayment") {
+			expect.unreachable();
+		}
+		expect(event.drClientId).toBe("dr-client-1");
+	});
+
+	test("incomingSbpPayment rejects malformed digital ruble payments and unknown payment types", async () => {
+		const { privateKey, publicKey } = await makeKeypair();
+		for (const payload of [
+			{ ...sbpPayment, paymentType: "unknown" },
+			{ ...sbpPayment, paymentType: "drPayment" },
+			{ ...digitalRublePayment, amount: 101 },
+			{ ...digitalRublePayment, qrcId: 123 },
+		]) {
+			const jwt = await sign(privateKey, payload);
+			await expect(verifyWebhook(jwt, { keySource: { key: publicKey } })).rejects.toMatchObject({
+				reason: "payload_shape",
+			});
+		}
+	});
+
+	test("acquiringInternetPayment accepts digital ruble payment links", async () => {
+		const { privateKey, publicKey } = await makeKeypair();
+		const payload = {
+			webhookType: "acquiringInternetPayment",
+			paymentType: "digitalRuble",
+			customerCode: "300123",
+			amount: "100.00",
+			operationId: "op-1",
+			purpose: "test",
+			merchantId: "MF1",
+			status: "APPROVED",
+		} as const;
+		const jwt = await sign(privateKey, payload);
+		expect(await verifyWebhook(jwt, { keySource: { key: publicKey } })).toEqual(payload);
 	});
 
 	test("неверная подпись → reason=signature", async () => {
