@@ -20,6 +20,13 @@ function completedStatus() {
 	return { value: "COMPLETED", changedDateTime: CREATED_AT };
 }
 
+const yandexPaymentMethod = {
+	type: "YANDEX",
+	cardCaptureMode: "AUTO",
+	capturedAmount: money(),
+} as const;
+const yandexCart = [{ productId: "sku-1", title: "Product", quantity: 2, total: 100 }];
+
 function paymentPayload() {
 	return {
 		paymentUid: "p1",
@@ -94,7 +101,7 @@ describe("verifyPayGatewayWebhook", () => {
 			operationId: "digital-operation-1",
 			activationUid: "a1",
 		},
-		{ type: "YANDEX", cardCaptureMode: "AUTO", capturedAmount: money() },
+		{ ...yandexPaymentMethod, cart: yandexCart },
 	] as const) {
 		test(`payment-updated принимает ${paymentMethod.type} и сохраняет результат`, async () => {
 			const { privateKey, publicKey } = await makeKeypair();
@@ -122,8 +129,15 @@ describe("verifyPayGatewayWebhook", () => {
 			{ type: "DIGITAL_RUBLE" },
 			{ type: "DIGITAL_RUBLE", qrcId: "q1", operationId: 1 },
 			{ type: "DIGITAL_RUBLE_CASH_REGISTER_QRC", qrcId: "q1" },
-			{ type: "YANDEX", cardCaptureMode: "INVALID", capturedAmount: money() },
-			{ type: "YANDEX", cardCaptureMode: "AUTO", qrcId: "q1" },
+			{ ...yandexPaymentMethod, cardCaptureMode: "INVALID", cart: yandexCart },
+			{ type: "YANDEX", cardCaptureMode: "AUTO", cart: yandexCart },
+			yandexPaymentMethod,
+			{ ...yandexPaymentMethod, cart: null },
+			{ ...yandexPaymentMethod, cart: yandexCart[0] },
+			{ ...yandexPaymentMethod, cart: [{ ...yandexCart[0], productId: 1 }] },
+			{ ...yandexPaymentMethod, cart: [{ ...yandexCart[0], title: undefined }] },
+			{ ...yandexPaymentMethod, cart: [{ ...yandexCart[0], quantity: "2" }] },
+			{ ...yandexPaymentMethod, cart: [{ ...yandexCart[0], total: "100" }] },
 		]) {
 			const jwt = await sign(privateKey, {
 				version: "1.0",
@@ -284,6 +298,8 @@ describe("verifyPayGatewayWebhook", () => {
 			null,
 			{},
 			{ type: "UNKNOWN" },
+			{ type: "SAVED_CARD" },
+			{ type: "YANDEX" },
 			{ type: "CARD" },
 			{ type: "CARD", isReversal: "false" },
 			{ type: "DIGITAL_RUBLE", operationId: 1 },

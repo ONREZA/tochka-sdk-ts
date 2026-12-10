@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
-import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import openapiTS, { astToString } from "openapi-typescript";
 import { normalizePayGatewaySpec, readOpenApi } from "./openapi.js";
 import { SPEC_TARGETS, type SpecTarget } from "./specs.js";
 
-const OUT_DIR = resolve(import.meta.dir, "..", "packages", "tochka-sdk", "src", "_generated");
+const ROOT = resolve(import.meta.dir, "..");
+const OUT_DIR = resolve(ROOT, "packages", "tochka-sdk", "src", "_generated");
 const META_FILE = resolve(OUT_DIR, "meta.ts");
 
 function header(target: SpecTarget): string {
@@ -35,7 +36,7 @@ async function generateTypes(target: SpecTarget): Promise<{ path: string; conten
 	return { path: target.generatedPath, content: header(target) + body };
 }
 
-async function main() {
+async function main(check: boolean) {
 	const mainTarget = SPEC_TARGETS.find((target) => target.id === "tochka");
 	if (!mainTarget) throw new Error("Missing Tochka API spec target");
 	const spec = await readOpenApi(mainTarget.path);
@@ -56,6 +57,22 @@ export const TOCHKA_BASE_URL_SANDBOX = ${JSON.stringify(sandboxServer)} as const
 		...(await Promise.all(SPEC_TARGETS.map(generateTypes))),
 		{ path: META_FILE, content: meta },
 	];
+	if (check) {
+		const stale: string[] = [];
+		for (const { path, content } of outputs) {
+			if (!(await readFile(path)).equals(Buffer.from(content))) {
+				stale.push(relative(ROOT, path));
+			}
+		}
+		if (stale.length > 0) {
+			console.error(`Generated files were stale: ${stale.join(", ")}`);
+			process.exitCode = 1;
+		} else {
+			console.log("✓ Generated files match both OpenAPI specifications");
+		}
+		return;
+	}
+
 	for (const output of outputs) {
 		await mkdir(dirname(output.path), { recursive: true });
 		await writeFile(output.path, output.content);
@@ -63,4 +80,4 @@ export const TOCHKA_BASE_URL_SANDBOX = ${JSON.stringify(sandboxServer)} as const
 	}
 }
 
-await main();
+await main(process.argv[2] === "--check");

@@ -1,14 +1,15 @@
-import createClient, { type ClientOptions, type Middleware } from "openapi-fetch";
+import createClient, { type Middleware } from "openapi-fetch";
 import type { paths } from "../_generated/schema.js";
 import type { AuthProvider } from "../auth/types.js";
 import {
 	TochkaError,
 	type TochkaErrorPayload,
-	TochkaNetworkError,
 	TochkaUnknownOutcomeError,
 } from "../errors/index.js";
 import {
 	computeBackoffMs,
+	createTransportError,
+	getResponseRetryDelay,
 	isAbortError,
 	isReadOnlyMethod,
 	isRetryableMethod,
@@ -16,6 +17,7 @@ import {
 	type RetryOptions,
 	sleep,
 	validateRetryOptions,
+	waitAfterNetworkFailure,
 } from "./retry.js";
 
 export type TochkaFetchClient = ReturnType<typeof createClient<paths>>;
@@ -56,21 +58,18 @@ export function buildFetchClient(init: TochkaFetchInit): TochkaFetchClient {
 	) {
 		throw new RangeError("timeoutMs must be finite, non-negative and <= 2147483647");
 	}
-	const baseHeaders: Record<string, string> = {
+	const baseHeaders = new Headers({
 		Accept: "application/json",
 		"User-Agent": init.userAgent ?? "onreza-tochka-sdk",
-		...(init.headers ?? {}),
-	};
-	if (init.customerCode) baseHeaders.CustomerCode = init.customerCode;
+	});
+	for (const [name, value] of Object.entries(init.headers ?? {})) baseHeaders.set(name, value);
 
-	const options: ClientOptions = {
+	const client = createClient<paths>({
 		baseUrl: init.baseUrl,
 		headers: baseHeaders,
-	};
-	if (init.fetch) (options as { fetch?: typeof fetch }).fetch = init.fetch;
-
-	const client = createClient<paths>(options);
-	client.use(authMiddleware(init.auth));
+		...(init.fetch ? { fetch: init.fetch } : {}),
+	});
+	client.use(authMiddleware(init.auth, init.customerCode));
 	client.use(errorMiddleware());
 	client.use(timeoutMiddleware(init.timeoutMs));
 	const telemetry = telemetryMiddleware(init);
@@ -78,11 +77,12 @@ export function buildFetchClient(init: TochkaFetchInit): TochkaFetchClient {
 	return client;
 }
 
-function authMiddleware(auth: AuthProvider): Middleware {
+function authMiddleware(auth: AuthProvider, customerCode: string | undefined): Middleware {
 	return {
 		async onRequest({ request }) {
 			const headers = await auth.getHeaders();
 			for (const [k, v] of Object.entries(headers)) request.headers.set(k, v);
+			if (customerCode) request.headers.set("CustomerCode", customerCode);
 			return request;
 		},
 	};
@@ -125,14 +125,11 @@ function timeoutMiddleware(timeoutMs: number | undefined): Middleware {
 					} catch (error) {
 						clearRequestTimeout(request);
 						if (!state?.timedOut && request.signal.aborted && isReadOnlyMethod(request.method)) {
-							controller.error(request.signal.reason ?? error);
+							controller.error(request.signal.reason);
 							return;
 						}
-						const ResponseError = isReadOnlyMethod(request.method)
-							? TochkaNetworkError
-							: TochkaUnknownOutcomeError;
 						controller.error(
-							new ResponseError(`Response body failed for ${request.method} ${request.url}`, {
+							createTransportError(`Response body failed for ${request.method} ${request.url}`, {
 								url: request.url,
 								method: request.method,
 								cause: error,
@@ -164,15 +161,16 @@ function timeoutMiddleware(timeoutMs: number | undefined): Middleware {
 		async onError({ request, error }) {
 			const state = timeoutStates.get(request);
 			clearRequestTimeout(request);
-			if (!state?.timedOut) return;
-			const message = `Request timed out after ${timeoutMs}ms`;
-			const details = { url: request.url, method: request.method, cause: error };
-			return isReadOnlyMethod(request.method)
-				? new TochkaNetworkError(message, details)
-				: new TochkaUnknownOutcomeError(
-						`${message}. The operation outcome is unknown; do not retry without idempotency.`,
-						details,
-					);
+			if (!state?.timedOut) {
+				// openapi-fetch treats a falsy error as a recovered request.
+				if (request.signal.aborted && !error) throw error;
+				return;
+			}
+			return createTransportError(`Request timed out after ${timeoutMs}ms`, {
+				url: request.url,
+				method: request.method,
+				cause: error,
+			});
 		},
 	};
 }
@@ -189,17 +187,25 @@ function errorMiddleware(): Middleware {
 	return {
 		async onResponse({ request, response }) {
 			if (response.ok) return response;
-			// Response.body — one-shot stream, поэтому читаем из клона.
-			const cloned = response.clone();
-			let payload: TochkaErrorPayload | undefined;
 			let rawBody: string | undefined;
+			let bodyError: unknown;
 			try {
-				rawBody = await cloned.text();
-				const trimmed = rawBody.trim();
-				if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-					payload = JSON.parse(rawBody) as TochkaErrorPayload;
-				}
-			} catch {}
+				rawBody = await response.text();
+			} catch (cause) {
+				if (
+					cause instanceof TochkaUnknownOutcomeError ||
+					(request.signal.aborted && Object.is(cause, request.signal.reason))
+				)
+					throw cause;
+				bodyError = cause;
+			}
+			let payload: TochkaErrorPayload | undefined;
+			const trimmed = rawBody?.trimStart();
+			if (trimmed?.startsWith("{") || trimmed?.startsWith("[")) {
+				try {
+					payload = JSON.parse(trimmed) as TochkaErrorPayload;
+				} catch {}
+			}
 			const requestId =
 				response.headers.get("x-request-id") ??
 				response.headers.get("x-correlation-id") ??
@@ -212,6 +218,7 @@ function errorMiddleware(): Middleware {
 				payload,
 				rawBody,
 				retryAfterMs: parseRetryAfter(response.headers.get("retry-after")),
+				cause: bodyError,
 			});
 		},
 	};
@@ -224,13 +231,13 @@ function telemetryMiddleware(init: TochkaFetchInit): Middleware | null {
 	return {
 		async onRequest({ request }) {
 			startTimes.set(request, performance.now());
-			onReq?.({ method: request.method, url: request.url });
+			reportTelemetry(onReq, { method: request.method, url: request.url });
 			return request;
 		},
 		async onResponse({ request, response }) {
 			const start = startTimes.get(request) ?? performance.now();
 			startTimes.delete(request);
-			onRes?.({
+			reportTelemetry(onRes, {
 				method: request.method,
 				url: request.url,
 				status: response.status,
@@ -239,6 +246,16 @@ function telemetryMiddleware(init: TochkaFetchInit): Middleware | null {
 			return response;
 		},
 	};
+}
+
+function reportTelemetry<Info>(callback: ((info: Info) => void) | undefined, info: Info): void {
+	if (!callback) return;
+	try {
+		const result = callback(info);
+		if (result !== undefined) void Promise.resolve(result).catch(() => undefined);
+	} catch {
+		// Telemetry failures must not affect the request outcome.
+	}
 }
 
 /**
@@ -260,7 +277,7 @@ export function makeRetryingFetch(
 		const method = (requestTemplate?.method ?? init?.method ?? "GET").toUpperCase();
 		const signal: AbortSignal | undefined = requestTemplate?.signal ?? init?.signal ?? undefined;
 		if (signal?.aborted) {
-			throw signal.reason ?? new DOMException("Aborted", "AbortError");
+			throw signal.reason;
 		}
 		const mayRetry = isRetryableMethod(method, opts);
 		const maxAttempts = mayRetry ? opts.maxAttempts : 1;
@@ -277,24 +294,25 @@ export function makeRetryingFetch(
 			} catch (err) {
 				const aborted = isAbortError(err) || signal?.aborted;
 				if (aborted || !opts.retryOnNetworkError || attempt >= maxAttempts) {
-					const message = `Network error after ${attempt} attempt(s): ${(err as Error).message}`;
-					const details = { url, method, cause: err };
-					if (aborted && isReadOnlyMethod(method)) throw signal?.reason ?? err;
-					throw isReadOnlyMethod(method)
-						? new TochkaNetworkError(message, details)
-						: new TochkaUnknownOutcomeError(
-								`${message}. The operation outcome is unknown; do not retry without idempotency.`,
-								details,
-							);
+					if (aborted && isReadOnlyMethod(method)) throw signal?.aborted ? signal.reason : err;
+					const detail = err instanceof Error ? `: ${err.message}` : "";
+					throw createTransportError(`Network error after ${attempt} attempt(s)${detail}`, {
+						url,
+						method,
+						cause: err,
+					});
 				}
-				await sleep(computeBackoffMs(attempt, opts), signal);
+				await waitAfterNetworkFailure(computeBackoffMs(attempt, opts), signal, {
+					url,
+					method,
+					cause: err,
+				});
 				continue;
 			}
-			if (!opts.retryableStatuses.has(response.status) || attempt >= maxAttempts) return response;
-			const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
-			if (retryAfter !== null && retryAfter > opts.maxDelayMs) return response;
+			const retryDelay = getResponseRetryDelay(response, attempt, maxAttempts, opts);
+			if (retryDelay === null) return response;
 			await response.body?.cancel().catch(() => undefined);
-			await sleep(retryAfter ?? computeBackoffMs(attempt, opts), signal);
+			await sleep(retryDelay, signal);
 		}
 		throw new Error("makeRetryingFetch: unreachable — validateRetryOptions should prevent this");
 	};

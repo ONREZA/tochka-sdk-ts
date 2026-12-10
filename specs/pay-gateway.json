@@ -9199,6 +9199,7 @@
         "required": [
           "capturedAmount",
           "cardCaptureMode",
+          "cart",
           "type"
         ],
         "type": "object",
@@ -9220,6 +9221,13 @@
               },
               "capturedAmount": {
                 "$ref": "#/components/schemas/CapturedAmount"
+              },
+              "cart": {
+                "type": "array",
+                "description": "Исходная корзина, переданная мерчантом при создании платежа",
+                "items": {
+                  "$ref": "#/components/schemas/YandexCartItem"
+                }
               },
               "type": {
                 "type": "string",
@@ -10946,11 +10954,6 @@
         ],
         "type": "object",
         "properties": {
-          "metadata": {
-            "type": "string",
-            "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
-            "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
-          },
           "merchantQrcId": {
             "pattern": "^[0-9a-zA-Z-]{1,64}$",
             "type": "string",
@@ -10960,6 +10963,11 @@
             "type": "string",
             "description": "Статус привязки счёта",
             "example": "ACCEPTED"
+          },
+          "metadata": {
+            "type": "string",
+            "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
+            "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
           },
           "qrcId": {
             "maxLength": 32,
@@ -11541,11 +11549,6 @@
         ],
         "type": "object",
         "properties": {
-          "metadata": {
-            "type": "string",
-            "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
-            "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
-          },
           "merchantQrcId": {
             "pattern": "^[0-9a-zA-Z-]{1,64}$",
             "type": "string",
@@ -11555,6 +11558,11 @@
             "type": "string",
             "description": "Статус привязки счёта цифрового рубля",
             "example": "ACCEPTED"
+          },
+          "metadata": {
+            "type": "string",
+            "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
+            "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
           },
           "qrcId": {
             "maxLength": 32,

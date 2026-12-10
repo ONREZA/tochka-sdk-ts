@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { InMemoryTokenStore, OAuthAuth, type OAuthTokens } from "../../src/auth/oauth.js";
+import {
+	InMemoryTokenStore,
+	OAuthAuth,
+	type OAuthTokens,
+	type TokenStore,
+} from "../../src/auth/oauth.js";
 
 function stubFetch(
 	handler: () => Response | Promise<Response>,
@@ -333,4 +338,215 @@ describe("OAuthAuth — TokenStore", () => {
 		expect(tokens).toEqual(["shared-at", "shared-at"]);
 		expect(counter.n).toBe(1);
 	});
+
+	test("a delayed initial seed cannot overwrite rotated tokens in a shared store", async () => {
+		const saved = new InMemoryTokenStore();
+		const rotated = Promise.withResolvers<void>();
+		let initialWrites = 0;
+		const store: TokenStore = {
+			async get(key) {
+				return saved.get(key);
+			},
+			async set(key, tokens) {
+				if (tokens.refreshToken === "old-rt" && ++initialWrites > 1) await rotated.promise;
+				saved.set(key, tokens);
+				if (tokens.refreshToken === "new-rt") rotated.resolve();
+			},
+		};
+		const counter = { n: 0 };
+		const { fetch } = stubFetch(
+			() =>
+				counter.n === 1
+					? tokenResponse({ refresh_token: "new-rt" })
+					: Response.json({ error: "invalid_grant" }, { status: 400 }),
+			counter,
+		);
+		const options = {
+			clientId: "cid",
+			clientSecret: "sec",
+			mode: "authorization_code" as const,
+			store,
+			storeKey: "tenant-1",
+			tokens: {
+				accessToken: "old-at",
+				refreshToken: "old-rt",
+				tokenType: "bearer",
+				expiresAt: 0,
+			},
+			fetch,
+		};
+		const first = new OAuthAuth(options);
+		const second = new OAuthAuth(options);
+
+		expect(await Promise.all([first.getAccessToken(), second.getAccessToken()])).toEqual([
+			"at-new",
+			"at-new",
+		]);
+		expect(saved.get("tenant-1")?.refreshToken).toBe("new-rt");
+		expect(counter.n).toBe(1);
+	});
+
+	test("a provider without initial tokens does not prevent a peer from seeding an empty store", async () => {
+		const store = new InMemoryTokenStore();
+		const { fetch, counter } = stubFetch(() => tokenResponse({ refresh_token: "new-rt" }));
+		const options = {
+			clientId: "cid",
+			clientSecret: "sec",
+			mode: "authorization_code" as const,
+			store,
+			storeKey: "tenant-1",
+			fetch,
+		};
+		const restored = new OAuthAuth(options);
+		const seeded = new OAuthAuth({
+			...options,
+			tokens: {
+				accessToken: "old-at",
+				refreshToken: "old-rt",
+				tokenType: "bearer",
+				expiresAt: 0,
+			},
+		});
+
+		const [, fromSeed] = await Promise.allSettled([
+			restored.getAccessToken(),
+			seeded.getAccessToken(),
+		]);
+		expect(fromSeed).toEqual({ status: "fulfilled", value: "at-new" });
+		expect(store.get("tenant-1")?.refreshToken).toBe("new-rt");
+		expect(counter.n).toBe(1);
+	});
+
+	test("client_credentials uses a concurrent peer's live seed before starting a grant", async () => {
+		const saved = new InMemoryTokenStore();
+		const store: TokenStore = {
+			async get(key) {
+				return saved.get(key);
+			},
+			async set(key, tokens) {
+				saved.set(key, tokens);
+			},
+		};
+		const { fetch, counter } = stubFetch(() => new Response(null, { status: 503 }));
+		const options = {
+			clientId: "cid",
+			clientSecret: "sec",
+			mode: "client_credentials" as const,
+			store,
+			fetch,
+		};
+		const initial = {
+			accessToken: "initial-at",
+			tokenType: "bearer",
+			expiresAt: Date.now() + 120_000,
+		};
+		const unseeded = new OAuthAuth(options);
+		const seeded = new OAuthAuth({ ...options, tokens: initial });
+
+		expect(await Promise.all([unseeded.getAccessToken(), seeded.getAccessToken()])).toEqual([
+			"initial-at",
+			"initial-at",
+		]);
+		expect(saved.get("oauth:cid")).toEqual(initial);
+		expect(counter.n).toBe(0);
+	});
+
+	test.each(["seed", "grant"])(
+		"reads a published token while a concurrent %s is waiting for the store",
+		async (operation) => {
+			const saved = new InMemoryTokenStore();
+			const initial = {
+				accessToken: "seed-at",
+				tokenType: "bearer",
+				expiresAt: Date.now() + 120_000,
+			};
+			const isGrant = operation === "grant";
+			if (isGrant) saved.set("oauth:cid", { ...initial, accessToken: "old-at" });
+
+			const published = Promise.withResolvers<void>();
+			const acknowledge = Promise.withResolvers<void>();
+			const store: TokenStore = {
+				get(key) {
+					return saved.get(key);
+				},
+				async set(key, tokens) {
+					saved.set(key, tokens);
+					published.resolve();
+					await acknowledge.promise;
+				},
+			};
+			const { fetch, counter } = stubFetch(() => tokenResponse());
+			const options = {
+				clientId: "cid",
+				clientSecret: "sec",
+				mode: "client_credentials" as const,
+				store,
+				fetch,
+			};
+			const writer = new OAuthAuth({ ...options, tokens: initial });
+			const reader = new OAuthAuth(options);
+			const writing = isGrant ? writer.forceRefresh() : writer.getAccessToken();
+			await published.promise;
+			const refreshing = isGrant ? undefined : reader.forceRefresh();
+			try {
+				expect(await reader.getAccessToken()).toBe(isGrant ? "at-new" : "seed-at");
+				expect(counter.n).toBe(isGrant ? 1 : 0);
+			} finally {
+				acknowledge.resolve();
+				await Promise.all([writing, refreshing]);
+			}
+			expect(counter.n).toBe(1);
+		},
+	);
+
+	test.each(["forceRefresh", "earlier refresh threshold"])(
+		"refreshes a live seed with %s",
+		async (strategy) => {
+			const saved = new InMemoryTokenStore();
+			const seeding = Promise.withResolvers<void>();
+			const resume = Promise.withResolvers<void>();
+			const store: TokenStore = {
+				get(key) {
+					return saved.get(key);
+				},
+				async set(key, tokens) {
+					if (tokens.accessToken === "initial-at") {
+						seeding.resolve();
+						await resume.promise;
+					}
+					saved.set(key, tokens);
+				},
+			};
+			const { fetch, counter } = stubFetch(() => tokenResponse({ refresh_token: "new-rt" }));
+			const options = {
+				clientId: "cid",
+				clientSecret: "sec",
+				mode: "authorization_code" as const,
+				store,
+				storeKey: "tenant-1",
+				tokens: {
+					accessToken: "initial-at",
+					refreshToken: "initial-rt",
+					tokenType: "bearer",
+					expiresAt: Date.now() + 30_000,
+				},
+				fetch,
+			};
+			const first = new OAuthAuth({ ...options, refreshAheadMs: 0 });
+			const second = new OAuthAuth(options);
+
+			const reading = first.getAccessToken();
+			await seeding.promise;
+			const refreshing =
+				strategy === "forceRefresh"
+					? second.forceRefresh().then((tokens) => tokens.accessToken)
+					: second.getAccessToken();
+			resume.resolve();
+
+			const [read, refreshed] = await Promise.all([reading, refreshing]);
+			expect(read).toBe("initial-at");
+			expect(refreshed).toBe("at-new");
+			expect(counter.n).toBe(1);
+		},
+	);
 });

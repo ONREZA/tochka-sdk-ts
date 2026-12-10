@@ -58,14 +58,14 @@
     "test:integration": "bun test test/sandbox"
   },
   "dependencies": {
-    "jose": "6.2.18",
+    "jose": "6.3.1",
     "openapi-fetch": "0.17.0"
   },
   "devDependencies": {
     "@arethetypeswrong/core": "0.18.5",
     "@types/bun": "catalog:",
     "publint": "0.3.25",
-    "tsdown": "0.23.7",
+    "tsdown": "0.23.9",
     "typescript": "catalog:",
     "@typescript/native": "catalog:"
   }

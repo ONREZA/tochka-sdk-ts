@@ -24,7 +24,15 @@ export abstract class BaseModule {
 	/** Распаковать ответ вида `{ Data: { result: boolean } }`. */
 	protected unwrapBoolean(data: { Data: unknown } | undefined, operation: string): boolean {
 		const inner = this.unwrap(data, operation);
-		return (inner as { result?: boolean }).result ?? true;
+		if (
+			inner &&
+			typeof inner === "object" &&
+			"result" in inner &&
+			typeof inner.result === "boolean"
+		) {
+			return inner.result;
+		}
+		throw new TochkaSDKError(`${operation}: expected a boolean Data.result`);
 	}
 
 	protected requireCustomerCode(operation: string): string {

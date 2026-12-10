@@ -114,6 +114,23 @@ test("DELETE with a legitimate empty 204 response remains void", async () => {
 	expect(await client.payments.deleteRefundRetryForm("s", "p", "r")).toBeUndefined();
 });
 
+test("a non-Error body failure after DELETE still reports an unknown outcome", async () => {
+	let calls = 0;
+	const client = new PayGatewayClient({
+		token: "jwt",
+		baseUrl: "https://pay.example",
+		fetch: (async () => {
+			calls += 1;
+			return new Response(new ReadableStream({ start: (controller) => controller.error(null) }));
+		}) as unknown as typeof globalThis.fetch,
+	});
+	await expect(client.payments.deleteRefundRetryForm("s", "p", "r")).rejects.toMatchObject({
+		name: "TochkaUnknownOutcomeError",
+		cause: null,
+	});
+	expect(calls).toBe(1);
+});
+
 for (const status of [429, 503]) {
 	test(`PayGateway: HTTP ${status} server delay stops retries and preserves error details`, async () => {
 		for (const header of [
@@ -210,7 +227,7 @@ test("PayGateway: an over-budget header does not hide an unread mutation respons
 
 test("PayGateway: aborting an allowed server wait preserves the caller reason", async () => {
 	const controller = new AbortController();
-	const reason = new Error("cancel retry wait");
+	const reason = null;
 	const client = new PayGatewayClient({
 		token: "jwt",
 		baseUrl: "https://pay.example",
@@ -223,4 +240,20 @@ test("PayGateway: aborting an allowed server wait preserves the caller reason", 
 	await expect(
 		client.request("GET", "/read", undefined, { signal: controller.signal }),
 	).rejects.toBe(reason);
+});
+
+test("PayGateway: a pre-aborted write preserves a null reason without dispatch", async () => {
+	let calls = 0;
+	const client = new PayGatewayClient({
+		token: "jwt",
+		baseUrl: "https://pay.example",
+		fetch: (async () => {
+			calls += 1;
+			return Response.json({});
+		}) as unknown as typeof globalThis.fetch,
+	});
+	await expect(
+		client.request("DELETE", "/write", undefined, { signal: AbortSignal.abort(null) }),
+	).rejects.toBeNull();
+	expect(calls).toBe(0);
 });

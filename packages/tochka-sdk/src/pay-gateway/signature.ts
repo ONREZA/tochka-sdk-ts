@@ -37,11 +37,12 @@ async function normaliseKey(input: PrivateKeyInput): Promise<CryptoKey> {
 }
 
 function validateSigningKey(key: CryptoKey): void {
-	const alg = key.algorithm as { name?: string; modulusLength?: number };
-	if (alg.name !== "RSASSA-PKCS1-v1_5" && alg.name !== "RSA-PSS") {
-		throw new Error(
-			`PayGateway signature: expected RSA key, got algorithm "${alg.name ?? "unknown"}"`,
-		);
+	const alg = key.algorithm as KeyAlgorithm & { modulusLength?: number; hash?: KeyAlgorithm };
+	if (alg.name !== "RSASSA-PKCS1-v1_5" || alg.hash?.name !== "SHA-256") {
+		throw new Error("PayGateway signature: expected RSA key using RSASSA-PKCS1-v1_5 with SHA-256");
+	}
+	if (key.type !== "private" || !key.usages.includes("sign")) {
+		throw new Error("PayGateway signature: expected a private key with sign usage");
 	}
 	if (typeof alg.modulusLength === "number" && alg.modulusLength < MIN_MODULUS_LENGTH) {
 		throw new Error(

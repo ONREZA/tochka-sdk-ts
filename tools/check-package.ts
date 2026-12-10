@@ -100,7 +100,7 @@ try {
 
 	const consumerSource = `
 import { TochkaClient, type PaymentForSign, type SbpCustomerInfo } from "@onreza/tochka-sdk";
-import { verifyWebhook, type TochkaWebhookEvent } from "@onreza/tochka-sdk/webhooks";
+import { verifyWebhook, type IncomingDigitalRublePaymentWebhook, type TochkaWebhookEvent } from "@onreza/tochka-sdk/webhooks";
 import { PayGatewayClient, type PayGatewayOperation, type CreateSbpFunctionalLinkRequest, type DigitalRubleTokenizationResult } from "@onreza/tochka-sdk/pay-gateway";
 import { TochkaError } from "@onreza/tochka-sdk/errors";
 
@@ -121,9 +121,22 @@ const retryForm: Promise<{ url: string; expirationDateTime: string }> = gateway.
 const deleted: Promise<void> = gateway.payments.deleteRefundRetryForm("site", "payment", "refund");
 const webhook: Promise<TochkaWebhookEvent> = verifyWebhook("signed-jwt");
 
+function readMainWebhook(event: TochkaWebhookEvent): string | undefined {
+  if (event.webhookType === "incomingSbpPayment") {
+    if (event.paymentType === "drPayment") {
+      const digitalPayment: IncomingDigitalRublePaymentWebhook = event;
+      return digitalPayment.drClientId;
+    }
+    return event.payerMobileNumber;
+  }
+  if (event.webhookType === "acquiringInternetPayment" && event.paymentType === "digitalRuble") {
+    return event.operationId;
+  }
+}
 function readPayment(operation: PayGatewayOperation): string | undefined {
   if (operation.paymentMethod.type === "DIGITAL_RUBLE") return operation.paymentMethod.operationId;
   if (operation.paymentMethod.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC") return operation.paymentMethod.activationUid;
+  if (operation.paymentMethod.type === "YANDEX") return operation.paymentMethod.cart[0]?.productId;
   return undefined;
 }
 function readMainUpdates(payment: PaymentForSign, customer: SbpCustomerInfo): (string | undefined)[] {
@@ -131,7 +144,7 @@ function readMainUpdates(payment: PaymentForSign, customer: SbpCustomerInfo): (s
 }
 // @ts-expect-error DYNAMIC codes require an amount, including in published declarations.
 const invalidCode: CreateSbpFunctionalLinkRequest = { siteUid: "site", qrcType: "DYNAMIC" };
-void [bank, staticCode, digital, linking, retryForm, deleted, webhook, readPayment, readMainUpdates, invalidCode, TochkaError];
+void [bank, staticCode, digital, linking, retryForm, deleted, webhook, readMainWebhook, readPayment, readMainUpdates, invalidCode, TochkaError];
 `;
 	await Bun.write(join(consumerRoot, "consumer.mts"), consumerSource);
 	for (const { path: compilerPath, args } of [
