@@ -8619,6 +8619,49 @@
           }
         ]
       },
+      "DigitalRubleTokenPaymentMethodResult": {
+        "required": [
+          "qrcId",
+          "type"
+        ],
+        "type": "object",
+        "description": "DIGITAL_RUBLE_TOKEN",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PaymentMethodResultDTO"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "description": "Тип платёжного метода",
+                "enum": [
+                  "DIGITAL_RUBLE_TOKEN"
+                ]
+              },
+              "qrcId": {
+                "maxLength": 32,
+                "type": "string",
+                "description": "Идентификатор УПК",
+                "example": "AS1000670LSS7DN18SJQDNP4B05KLJL2"
+              },
+              "operationId": {
+                "maxLength": 32,
+                "minLength": 32,
+                "type": "string",
+                "description": "Идентификатор операции в системе Цифрового Рубля",
+                "example": "A12930013057370100000546241820D7"
+              },
+              "merchantQrcId": {
+                "pattern": "^[0-9a-zA-Z-]{1,64}$",
+                "type": "string",
+                "description": "Уникальный идентификатор УПК в информационной системе ТСП"
+              }
+            }
+          }
+        ]
+      },
       "PaymentMethodResultDTO": {
         "required": [
           "type"
@@ -8684,6 +8727,9 @@
               },
               {
                 "$ref": "#/components/schemas/DigitalRublePaymentMethodResult"
+              },
+              {
+                "$ref": "#/components/schemas/DigitalRubleTokenPaymentMethodResult"
               },
               {
                 "$ref": "#/components/schemas/SBPCustomerPresentedQRPaymentMethodResult"
@@ -9415,6 +9461,33 @@
           }
         ]
       },
+      "DigitalRubleTokenRefundMethodResultDTO": {
+        "required": [
+          "type"
+        ],
+        "type": "object",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RefundMethodResultDTO"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "DIGITAL_RUBLE_TOKEN"
+                ]
+              },
+              "operationId": {
+                "type": "string",
+                "description": "Идентификатор операции в системе Цифрового Рубля",
+                "example": "A229210042070501000005268EEA632B"
+              }
+            }
+          }
+        ]
+      },
       "RefundMethodResultDTO": {
         "required": [
           "type"
@@ -9494,6 +9567,9 @@
               },
               {
                 "$ref": "#/components/schemas/DigitalRubleRefundMethodResultDTO"
+              },
+              {
+                "$ref": "#/components/schemas/DigitalRubleTokenRefundMethodResultDTO"
               },
               {
                 "$ref": "#/components/schemas/SBPCustomerPresentedQRRefundMethodResultDTO"
@@ -10857,7 +10933,6 @@
       },
       "Accepted": {
         "required": [
-          "memberId",
           "metadata",
           "qrcId",
           "status",
@@ -10865,6 +10940,46 @@
         ],
         "type": "object",
         "allOf": [
+          {
+            "$ref": "#/components/schemas/TokenizationDecisionPayloadDto"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "qrcId": {
+                "maxLength": 32,
+                "minLength": 0,
+                "type": "string",
+                "description": "Идентификатор УПК",
+                "example": "AS1000670LSS7DN18SJQDNP4B05KLJL2"
+              },
+              "metadata": {
+                "maxLength": 2048,
+                "minLength": 0,
+                "type": "string",
+                "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
+                "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
+              },
+              "memberId": {
+                "pattern": "^\\d{12}$",
+                "type": "string",
+                "description": "Идентификатор Банка Плательщика. Обязателен для СБП, игнорируется для цифрового рубля",
+                "example": "100000000001"
+              },
+              "token": {
+                "type": "string",
+                "description": "Токен привязки счёта СБП или цифрового рубля",
+                "example": "5B4kFDCZm4mVQzx2DnPWN6LxIta"
+              },
+              "status": {
+                "type": "string",
+                "example": "ACCEPTED",
+                "enum": [
+                  "ACCEPTED"
+                ]
+              }
+            }
+          },
           {
             "$ref": "#/components/schemas/SbpTokenizationResultResponseDto"
           },
@@ -10907,6 +11022,50 @@
           }
         ]
       },
+      "Canceled": {
+        "required": [
+          "metadata",
+          "qrcId",
+          "status",
+          "token"
+        ],
+        "type": "object",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TokenizationDecisionPayloadDto"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "qrcId": {
+                "maxLength": 32,
+                "minLength": 0,
+                "type": "string",
+                "description": "Идентификатор УПК",
+                "example": "AS1000670LSS7DN18SJQDNP4B05KLJL2"
+              },
+              "metadata": {
+                "maxLength": 2048,
+                "minLength": 0,
+                "type": "string",
+                "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
+                "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
+              },
+              "token": {
+                "type": "string",
+                "description": "Токен отозванной привязки счёта"
+              },
+              "status": {
+                "type": "string",
+                "example": "CANCELED",
+                "enum": [
+                  "CANCELED"
+                ]
+              }
+            }
+          }
+        ]
+      },
       "Rejected": {
         "required": [
           "metadata",
@@ -10916,7 +11075,7 @@
         "type": "object",
         "allOf": [
           {
-            "$ref": "#/components/schemas/SbpTokenizationResultResponseDto"
+            "$ref": "#/components/schemas/TokenizationDecisionPayloadDto"
           },
           {
             "type": "object",
@@ -10943,43 +11102,11 @@
                 ]
               }
             }
+          },
+          {
+            "$ref": "#/components/schemas/SbpTokenizationResultResponseDto"
           }
         ]
-      },
-      "SbpTokenizationResultResponseDto": {
-        "required": [
-          "metadata",
-          "qrcId",
-          "status"
-        ],
-        "type": "object",
-        "properties": {
-          "merchantQrcId": {
-            "pattern": "^[0-9a-zA-Z-]{1,64}$",
-            "type": "string",
-            "description": "Уникальный идентификатор Универсального платёжного кода в информационной системе ТСП"
-          },
-          "status": {
-            "type": "string",
-            "description": "Статус привязки счёта",
-            "example": "ACCEPTED"
-          },
-          "metadata": {
-            "type": "string",
-            "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
-            "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
-          },
-          "qrcId": {
-            "maxLength": 32,
-            "type": "string",
-            "description": "Идентификатор УПК",
-            "example": "AS1000670LSS7DN18SJQDNP4B05KLJL2"
-          }
-        },
-        "description": "Тело уведомления",
-        "discriminator": {
-          "propertyName": "status"
-        }
       },
       "TokenizationDecisionNotification": {
         "required": [
@@ -11009,7 +11136,9 @@
             "description": "Тип уведомления",
             "enum": [
               "sbp-token-issued",
-              "sbp-token-declined"
+              "sbp-token-declined",
+              "digital-ruble-token-issued",
+              "digital-ruble-token-revoked"
             ]
           },
           "createdAt": {
@@ -11021,7 +11150,8 @@
             "type": "string",
             "description": "Тип тела уведомления",
             "enum": [
-              "sbp-tokenization-decision"
+              "sbp-tokenization-decision",
+              "digital-ruble-tokenization-decision"
             ]
           },
           "payload": {
@@ -11030,12 +11160,50 @@
                 "$ref": "#/components/schemas/Accepted"
               },
               {
+                "$ref": "#/components/schemas/Canceled"
+              },
+              {
                 "$ref": "#/components/schemas/Rejected"
               }
             ]
           }
         },
         "description": "Уведомление о результате выполнения привязки счёта"
+      },
+      "TokenizationDecisionPayloadDto": {
+        "required": [
+          "metadata",
+          "qrcId",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "string",
+            "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
+            "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
+          },
+          "status": {
+            "type": "string",
+            "description": "Статус привязки счёта: для СБП — ACCEPTED (привязка выполнена) и REJECTED (отказ); для цифрового рубля — ACCEPTED (привязка выполнена) и CANCELED (привязка отозвана)",
+            "example": "ACCEPTED"
+          },
+          "merchantQrcId": {
+            "pattern": "^[0-9a-zA-Z-]{1,64}$",
+            "type": "string",
+            "description": "Уникальный идентификатор Универсального платёжного кода в информационной системе ТСП"
+          },
+          "qrcId": {
+            "maxLength": 32,
+            "type": "string",
+            "description": "Идентификатор УПК",
+            "example": "AS1000670LSS7DN18SJQDNP4B05KLJL2"
+          }
+        },
+        "description": "Тело уведомления",
+        "discriminator": {
+          "propertyName": "status"
+        }
       },
       "CardTokenDeactivationResponseDto": {
         "required": [
@@ -11297,6 +11465,40 @@
         },
         "description": "Уведомление о подтверждении платежа"
       },
+      "SbpTokenizationResultResponseDto": {
+        "required": [
+          "metadata",
+          "qrcId",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "string",
+            "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
+            "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
+          },
+          "status": {
+            "type": "string",
+            "description": "Статус привязки счёта",
+            "example": "ACCEPTED"
+          },
+          "merchantQrcId": {
+            "pattern": "^[0-9a-zA-Z-]{1,64}$",
+            "type": "string",
+            "description": "Уникальный идентификатор Универсального платёжного кода в информационной системе ТСП"
+          },
+          "qrcId": {
+            "maxLength": 32,
+            "type": "string",
+            "description": "Идентификатор УПК",
+            "example": "AS1000670LSS7DN18SJQDNP4B05KLJL2"
+          }
+        },
+        "discriminator": {
+          "propertyName": "status"
+        }
+      },
       "SbpTokenizationResultResponseDtoWrapped": {
         "required": [
           "Data",
@@ -11549,87 +11751,37 @@
         ],
         "type": "object",
         "properties": {
+          "qrcId": {
+            "maxLength": 32,
+            "type": "string",
+            "description": "Идентификатор УПК",
+            "example": "AS1000670LSS7DN18SJQDNP4B05KLJL2"
+          },
           "merchantQrcId": {
             "pattern": "^[0-9a-zA-Z-]{1,64}$",
             "type": "string",
             "description": "Уникальный идентификатор Универсального платёжного кода в информационной системе ТСП"
-          },
-          "status": {
-            "type": "string",
-            "description": "Статус привязки счёта цифрового рубля",
-            "example": "ACCEPTED"
           },
           "metadata": {
             "type": "string",
             "description": "Строка с json, содержащим дополнительные поля с произвольной информацией.\n Пример формата: `\"{\\\"property1\\\": \\\"string\\\"}\"`",
             "example": "{\"key1\":\"value1\",\"key2\":\"value2\"}"
           },
-          "qrcId": {
-            "maxLength": 32,
+          "status": {
             "type": "string",
-            "description": "Идентификатор УПК",
-            "example": "AS1000670LSS7DN18SJQDNP4B05KLJL2"
+            "description": "Статус привязки счёта цифрового рубля",
+            "enum": [
+              "ACCEPTED",
+              "CANCELED",
+              "WAITING"
+            ]
+          },
+          "token": {
+            "type": "string",
+            "description": "Идентификатор привязки счёта цифрового рубля Плательщика. Отсутствует, пока привязка не завершена (статус WAITING)",
+            "example": "70LSS7DN18SJQRS10006DNPKLJL24B05"
           }
-        },
-        "discriminator": {
-          "propertyName": "status"
         }
-      },
-      "DigitalRubleTokenizationResultAccepted": {
-        "required": [
-          "metadata",
-          "qrcId",
-          "status",
-          "token"
-        ],
-        "type": "object",
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/DigitalRubleTokenizationResult"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "token": {
-                "type": "string",
-                "description": "Идентификатор привязки счёта цифрового рубля Плательщика",
-                "example": "70LSS7DN18SJQRS10006DNPKLJL24B05"
-              },
-              "status": {
-                "type": "string",
-                "example": "ACCEPTED",
-                "enum": [
-                  "ACCEPTED"
-                ]
-              }
-            }
-          }
-        ]
-      },
-      "DigitalRubleTokenizationResultRejected": {
-        "required": [
-          "metadata",
-          "qrcId",
-          "status"
-        ],
-        "type": "object",
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/DigitalRubleTokenizationResult"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "status": {
-                "type": "string",
-                "example": "REJECTED",
-                "enum": [
-                  "REJECTED"
-                ]
-              }
-            }
-          }
-        ]
       },
       "DigitalRubleTokenizationResultResponseDtoWrapped": {
         "required": [
@@ -11640,14 +11792,7 @@
         "type": "object",
         "properties": {
           "Data": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/DigitalRubleTokenizationResultAccepted"
-              },
-              {
-                "$ref": "#/components/schemas/DigitalRubleTokenizationResultRejected"
-              }
-            ]
+            "$ref": "#/components/schemas/DigitalRubleTokenizationResult"
           },
           "Links": {
             "required": [

@@ -585,12 +585,39 @@ export type paths = {
 export type webhooks = Record<string, never>;
 export type components = {
     schemas: {
-        Accepted: WithRequired<components["schemas"]["SbpTokenizationResultResponseDto"], "metadata" | "qrcId" | "status"> & {
+        Accepted: WithRequired<components["schemas"]["TokenizationDecisionPayloadDto"], "metadata" | "qrcId" | "status"> & {
+            /**
+             * @description Идентификатор Банка Плательщика. Обязателен для СБП, игнорируется для цифрового рубля
+             * @example 100000000001
+             */
+            memberId?: string;
+            /**
+             * @description Строка с json, содержащим дополнительные поля с произвольной информацией.
+             *      Пример формата: `"{\"property1\": \"string\"}"`
+             * @example {"key1":"value1","key2":"value2"}
+             */
+            metadata: string;
+            /**
+             * @description Идентификатор УПК
+             * @example AS1000670LSS7DN18SJQDNP4B05KLJL2
+             */
+            qrcId: string;
+            /**
+             * @example ACCEPTED
+             * @enum {string}
+             */
+            status: "ACCEPTED";
+            /**
+             * @description Токен привязки счёта СБП или цифрового рубля
+             * @example 5B4kFDCZm4mVQzx2DnPWN6LxIta
+             */
+            token: string;
+        } & WithRequired<components["schemas"]["SbpTokenizationResultResponseDto"], "metadata" | "qrcId" | "status"> & {
             /**
              * @description Идентификатор Банка Плательщика
              * @example 100000000001
              */
-            memberId: string;
+            memberId?: string;
             /**
              * @description Строка с json, содержащим дополнительные поля с произвольной информацией.
              *      Пример формата: `"{\"property1\": \"string\"}"`
@@ -684,6 +711,26 @@ export type components = {
              * @example Moscow
              */
             region?: string;
+        };
+        Canceled: WithRequired<components["schemas"]["TokenizationDecisionPayloadDto"], "metadata" | "qrcId" | "status"> & {
+            /**
+             * @description Строка с json, содержащим дополнительные поля с произвольной информацией.
+             *      Пример формата: `"{\"property1\": \"string\"}"`
+             * @example {"key1":"value1","key2":"value2"}
+             */
+            metadata: string;
+            /**
+             * @description Идентификатор УПК
+             * @example AS1000670LSS7DN18SJQDNP4B05KLJL2
+             */
+            qrcId: string;
+            /**
+             * @example CANCELED
+             * @enum {string}
+             */
+            status: "CANCELED";
+            /** @description Токен отозванной привязки счёта */
+            token: string;
         };
         CancelInvoiceRequestDTO: {
             /**
@@ -1376,31 +1423,17 @@ export type components = {
             qrcId: string;
             /**
              * @description Статус привязки счёта цифрового рубля
-             * @example ACCEPTED
-             */
-            status: string;
-        };
-        DigitalRubleTokenizationResultAccepted: WithRequired<components["schemas"]["DigitalRubleTokenizationResult"], "metadata" | "qrcId" | "status"> & {
-            /**
-             * @example ACCEPTED
              * @enum {string}
              */
-            status: "ACCEPTED";
+            status: "ACCEPTED" | "CANCELED" | "WAITING";
             /**
-             * @description Идентификатор привязки счёта цифрового рубля Плательщика
+             * @description Идентификатор привязки счёта цифрового рубля Плательщика. Отсутствует, пока привязка не завершена (статус WAITING)
              * @example 70LSS7DN18SJQRS10006DNPKLJL24B05
              */
-            token: string;
-        };
-        DigitalRubleTokenizationResultRejected: WithRequired<components["schemas"]["DigitalRubleTokenizationResult"], "metadata" | "qrcId" | "status"> & {
-            /**
-             * @example REJECTED
-             * @enum {string}
-             */
-            status: "REJECTED";
+            token?: string;
         };
         DigitalRubleTokenizationResultResponseDtoWrapped: {
-            Data: components["schemas"]["DigitalRubleTokenizationResultAccepted"] | components["schemas"]["DigitalRubleTokenizationResultRejected"];
+            Data: components["schemas"]["DigitalRubleTokenizationResult"];
             /** @description Links */
             Links: {
                 /** @example https://enter.tochka.com/uapi/pay */
@@ -1421,6 +1454,35 @@ export type components = {
              * @description Тип платёжного метода
              * @enum {string}
              */
+            type: "DIGITAL_RUBLE_TOKEN";
+        };
+        /** @description DIGITAL_RUBLE_TOKEN */
+        DigitalRubleTokenPaymentMethodResult: WithRequired<components["schemas"]["PaymentMethodResultDTO"], "type"> & {
+            /** @description Уникальный идентификатор УПК в информационной системе ТСП */
+            merchantQrcId?: string;
+            /**
+             * @description Идентификатор операции в системе Цифрового Рубля
+             * @example A12930013057370100000546241820D7
+             */
+            operationId?: string;
+            /**
+             * @description Идентификатор УПК
+             * @example AS1000670LSS7DN18SJQDNP4B05KLJL2
+             */
+            qrcId: string;
+            /**
+             * @description Тип платёжного метода
+             * @enum {string}
+             */
+            type: "DIGITAL_RUBLE_TOKEN";
+        };
+        DigitalRubleTokenRefundMethodResultDTO: WithRequired<components["schemas"]["RefundMethodResultDTO"], "type"> & {
+            /**
+             * @description Идентификатор операции в системе Цифрового Рубля
+             * @example A229210042070501000005268EEA632B
+             */
+            operationId?: string;
+            /** @enum {string} */
             type: "DIGITAL_RUBLE_TOKEN";
         };
         /** @description Описание ошибки валидации конкретного поля */
@@ -1660,7 +1722,7 @@ export type components = {
              * @example 12EKN0170494C67
              */
             orderUid?: string;
-            paymentMethod: components["schemas"]["CardPaymentMethodResult"] | components["schemas"]["DigitalRubleCashRegisterQrcPaymentMethodResult"] | components["schemas"]["DigitalRublePaymentMethodResult"] | components["schemas"]["SBPCustomerPresentedQRPaymentMethodResult"] | components["schemas"]["SBPPaymentMethodResult"] | components["schemas"]["SBPTokenPaymentMethodResult"] | components["schemas"]["SavedCardPaymentMethodResult"] | components["schemas"]["SbpCashRegisterQrcPaymentMethodResult"] | components["schemas"]["YandexPaymentMethodResult"];
+            paymentMethod: components["schemas"]["CardPaymentMethodResult"] | components["schemas"]["DigitalRubleCashRegisterQrcPaymentMethodResult"] | components["schemas"]["DigitalRublePaymentMethodResult"] | components["schemas"]["DigitalRubleTokenPaymentMethodResult"] | components["schemas"]["SBPCustomerPresentedQRPaymentMethodResult"] | components["schemas"]["SBPPaymentMethodResult"] | components["schemas"]["SBPTokenPaymentMethodResult"] | components["schemas"]["SavedCardPaymentMethodResult"] | components["schemas"]["SbpCashRegisterQrcPaymentMethodResult"] | components["schemas"]["YandexPaymentMethodResult"];
             /**
              * @description Уникальный идентификатор платежа в информационной системе ТСП
              *
@@ -1968,7 +2030,7 @@ export type components = {
              * @example {"key1":"value1","key2":"value2"}
              */
             metadata: string;
-            refundMethodResult?: components["schemas"]["CardRefundMethodResultDTO"] | components["schemas"]["DigitalRubleCashRegisterQrcRefundMethodResultDto"] | components["schemas"]["DigitalRubleRefundMethodResultDTO"] | components["schemas"]["SBPCustomerPresentedQRRefundMethodResultDTO"] | components["schemas"]["SBPRefundMethodResultDTO"] | components["schemas"]["SBPTokenRefundMethodResultDTO"] | components["schemas"]["SbpCashRegisterQrcRefundMethodResultDto"];
+            refundMethodResult?: components["schemas"]["CardRefundMethodResultDTO"] | components["schemas"]["DigitalRubleCashRegisterQrcRefundMethodResultDto"] | components["schemas"]["DigitalRubleRefundMethodResultDTO"] | components["schemas"]["DigitalRubleTokenRefundMethodResultDTO"] | components["schemas"]["SBPCustomerPresentedQRRefundMethodResultDTO"] | components["schemas"]["SBPRefundMethodResultDTO"] | components["schemas"]["SBPTokenRefundMethodResultDTO"] | components["schemas"]["SbpCashRegisterQrcRefundMethodResultDto"];
             /**
              * @description Уникальный идентификатор возврата в информационной системе ТСП
              * @example 8H7GSEE7018GC67
@@ -2066,7 +2128,7 @@ export type components = {
              */
             version: "1.0";
         };
-        Rejected: WithRequired<components["schemas"]["SbpTokenizationResultResponseDto"], "metadata" | "qrcId" | "status"> & {
+        Rejected: WithRequired<components["schemas"]["TokenizationDecisionPayloadDto"], "metadata" | "qrcId" | "status"> & {
             /**
              * @description Строка с json, содержащим дополнительные поля с произвольной информацией.
              *      Пример формата: `"{\"property1\": \"string\"}"`
@@ -2083,7 +2145,7 @@ export type components = {
              * @enum {string}
              */
             status: "REJECTED";
-        };
+        } & WithRequired<components["schemas"]["SbpTokenizationResultResponseDto"], "metadata" | "qrcId" | "status">;
         /** @description Требования для дополнительной аутентификации клиента */
         RequirementsDTO: {
             type: string;
@@ -2411,7 +2473,6 @@ export type components = {
             /** @enum {string} */
             type: "SBP";
         };
-        /** @description Тело уведомления */
         SbpTokenizationResultResponseDto: {
             /** @description Уникальный идентификатор Универсального платёжного кода в информационной системе ТСП */
             merchantQrcId?: string;
@@ -2548,13 +2609,13 @@ export type components = {
              * @description Тип уведомления
              * @enum {string}
              */
-            event: "sbp-token-issued" | "sbp-token-declined";
-            payload: components["schemas"]["Accepted"] | components["schemas"]["Rejected"];
+            event: "sbp-token-issued" | "sbp-token-declined" | "digital-ruble-token-issued" | "digital-ruble-token-revoked";
+            payload: components["schemas"]["Accepted"] | components["schemas"]["Canceled"] | components["schemas"]["Rejected"];
             /**
              * @description Тип тела уведомления
              * @enum {string}
              */
-            payloadType: "sbp-tokenization-decision";
+            payloadType: "sbp-tokenization-decision" | "digital-ruble-tokenization-decision";
             /**
              * @description ID Сайта
              * @example tochka-site-00
@@ -2565,6 +2626,27 @@ export type components = {
              * @enum {string}
              */
             version: "1.0";
+        };
+        /** @description Тело уведомления */
+        TokenizationDecisionPayloadDto: {
+            /** @description Уникальный идентификатор Универсального платёжного кода в информационной системе ТСП */
+            merchantQrcId?: string;
+            /**
+             * @description Строка с json, содержащим дополнительные поля с произвольной информацией.
+             *      Пример формата: `"{\"property1\": \"string\"}"`
+             * @example {"key1":"value1","key2":"value2"}
+             */
+            metadata: string;
+            /**
+             * @description Идентификатор УПК
+             * @example AS1000670LSS7DN18SJQDNP4B05KLJL2
+             */
+            qrcId: string;
+            /**
+             * @description Статус привязки счёта: для СБП — ACCEPTED (привязка выполнена) и REJECTED (отказ); для цифрового рубля — ACCEPTED (привязка выполнена) и CANCELED (привязка отозвана)
+             * @example ACCEPTED
+             */
+            status: string;
         };
         /** @description Дополнительная информация о привязке для отображения в ДБО эмитента */
         TokenizationServiceDetailsDTO: {
@@ -2750,6 +2832,7 @@ export type SchemaActivateCashRegisterQrCodeRequest = components['schemas']['Act
 export type SchemaActivateCashRegisterQrCodeResponse = components['schemas']['ActivateCashRegisterQrCodeResponse'];
 export type SchemaActivateCashRegisterQrCodeResponseDtoWrapped = components['schemas']['ActivateCashRegisterQrCodeResponseDtoWrapped'];
 export type SchemaAddressDto = components['schemas']['AddressDTO'];
+export type SchemaCanceled = components['schemas']['Canceled'];
 export type SchemaCancelInvoiceRequestDto = components['schemas']['CancelInvoiceRequestDTO'];
 export type SchemaCancelledStatus = components['schemas']['CancelledStatus'];
 export type SchemaCapturedAmount = components['schemas']['CapturedAmount'];
@@ -2788,10 +2871,10 @@ export type SchemaDigitalRubleRefundMethodResultDto = components['schemas']['Dig
 export type SchemaDigitalRubleTokenizationCreate = components['schemas']['DigitalRubleTokenizationCreate'];
 export type SchemaDigitalRubleTokenizationParams = components['schemas']['DigitalRubleTokenizationParams'];
 export type SchemaDigitalRubleTokenizationResult = components['schemas']['DigitalRubleTokenizationResult'];
-export type SchemaDigitalRubleTokenizationResultAccepted = components['schemas']['DigitalRubleTokenizationResultAccepted'];
-export type SchemaDigitalRubleTokenizationResultRejected = components['schemas']['DigitalRubleTokenizationResultRejected'];
 export type SchemaDigitalRubleTokenizationResultResponseDtoWrapped = components['schemas']['DigitalRubleTokenizationResultResponseDtoWrapped'];
 export type SchemaDigitalRubleTokenPaymentMethod = components['schemas']['DigitalRubleTokenPaymentMethod'];
+export type SchemaDigitalRubleTokenPaymentMethodResult = components['schemas']['DigitalRubleTokenPaymentMethodResult'];
+export type SchemaDigitalRubleTokenRefundMethodResultDto = components['schemas']['DigitalRubleTokenRefundMethodResultDTO'];
 export type SchemaErrorDetailsDto = components['schemas']['ErrorDetailsDTO'];
 export type SchemaErrorResponseDto = components['schemas']['ErrorResponseDTO'];
 export type SchemaExpiredStatus = components['schemas']['ExpiredStatus'];
@@ -2870,6 +2953,7 @@ export type SchemaTokenDeactivationNotification = components['schemas']['TokenDe
 export type SchemaTokenDeactivationResponseDto = components['schemas']['TokenDeactivationResponseDto'];
 export type SchemaTokenizationCredentialsResult = components['schemas']['TokenizationCredentialsResult'];
 export type SchemaTokenizationDecisionNotification = components['schemas']['TokenizationDecisionNotification'];
+export type SchemaTokenizationDecisionPayloadDto = components['schemas']['TokenizationDecisionPayloadDto'];
 export type SchemaTokenizationServiceDetailsDto = components['schemas']['TokenizationServiceDetailsDTO'];
 export type SchemaUnit = components['schemas']['Unit'];
 export type SchemaUnitWrapped = components['schemas']['UnitWrapped'];
