@@ -302,3 +302,54 @@ test("PayGateway: a pre-aborted write preserves a null reason without dispatch",
 	).rejects.toBeNull();
 	expect(calls).toBe(0);
 });
+
+test("gateway rejects a missing object confirmation but allows list reads", async () => {
+	for (const value of [
+		[],
+		{ Links: {}, Meta: {} },
+		{ Data: null },
+		{ Data: false },
+		{ Data: [] },
+		undefined,
+	]) {
+		const client = new PayGatewayClient({
+			token: "test",
+			baseUrl: "https://pay.example",
+			fetch: (async () =>
+				value === undefined
+					? new Response(null, { status: 204 })
+					: Response.json(value)) as unknown as typeof fetch,
+		});
+		await expect(client.payments.createRefundRetryForm("s", "p", "r")).rejects.toBeInstanceOf(
+			TochkaUnknownOutcomeError,
+		);
+		if (Array.isArray(value) || Array.isArray(value?.Data))
+			expect(await client.payments.listRefunds("s", "p")).toEqual([]);
+	}
+});
+
+test("gateway retains the provider request ID even when reading an error fails", async () => {
+	for (const broken of [false, true]) {
+		const client = new PayGatewayClient({
+			token: "test",
+			baseUrl: "https://pay.example",
+			retry: false,
+			fetch: (async () =>
+				new Response(
+					broken
+						? new ReadableStream({
+								start(c) {
+									c.error(new Error("lost"));
+								},
+							})
+						: "{}",
+					{ status: 429, headers: { "x-correlation-id": "id", "Retry-After": "45" } },
+				)) as unknown as typeof fetch,
+		});
+		await expect(client.request("GET", "/read")).rejects.toMatchObject({
+			status: 429,
+			requestId: "id",
+			retryAfterMs: 45000,
+		});
+	}
+});

@@ -157,6 +157,63 @@ describe("verifyPayGatewayWebhook", () => {
 		}
 	});
 
+	test("signed payment validates optional nested fields and both requirements shapes", async () => {
+		const { privateKey, publicKey } = await makeKeypair();
+		const verify = async (extra: Record<string, unknown>) => {
+			const jwt = await sign(privateKey, {
+				version: "1.0",
+				siteUid: "site",
+				createdAt: CREATED_AT,
+				event: "payment-updated",
+				payloadType: "payment",
+				payload: { ...paymentPayload(), ...extra },
+			});
+			return verifyPayGatewayWebhook(jwt, { keySource: { key: publicKey } });
+		};
+		const card = {
+			type: "CARD",
+			maskedPan: "masked",
+			captureMode: "AUTO",
+			capturedAmount: money(),
+		};
+		for (const requirements of [
+			{ type: "YANDEX", paymentUrl: "https://shop.example/pay" },
+			{ type: "THREE_DS", acsUrl: "https://shop.example/auth", paReq: "request" },
+		]) {
+			const event = await verify({
+				requirements,
+				customer: { address: { city: "City" } },
+				paymentMethod: {
+					...card,
+					threeDsFlowType: "THREE_DS_V1",
+					tokenizationCredentials: { token: { value: "sample" } },
+				},
+			});
+			expect(event.event).toBe("payment-updated");
+		}
+		for (const invalid of [
+			{ requirements: null },
+			{ requirements: { type: "mixed", paymentUrl: "url", acsUrl: "url", paReq: "request" } },
+			{ requirements: { paymentUrl: "url" } },
+			{ requirements: { type: "THREE_DS", acsUrl: "url" } },
+			{ requirements: { type: "YANDEX", paymentUrl: false } },
+			{ customer: [] },
+			{ customer: { phone: 1 } },
+			{ customer: { address: null } },
+			{ customer: { address: { city: 1 } } },
+			{ orderUid: 1 },
+			{ comment: null },
+			{ callbackUrl: false },
+			{ paymentMethod: { ...card, threeDsFlowType: "INVALID" } },
+			{ paymentMethod: { ...card, tokenizationCredentials: { token: {} } } },
+			{ paymentMethod: { ...card, tokenizationCredentials: { trn: false } } },
+			{ paymentMethod: { ...card, type: "SAVED_CARD", token: "sample", rrn: 1 } },
+			{ paymentMethod: { type: "SBP", qrcId: "q", payerName: 1 } },
+			{ paymentMethod: { type: "SBP_TOKEN", qrcId: "q", nspkTransactionId: false } },
+		])
+			await expect(verify(invalid)).rejects.toMatchObject({ reason: "payload_shape" });
+	});
+
 	test("DECLINED проверяет новый recommendation discriminator", async () => {
 		const { privateKey, publicKey } = await makeKeypair();
 		const envelope = {

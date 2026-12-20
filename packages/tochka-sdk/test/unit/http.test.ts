@@ -503,3 +503,58 @@ describe("buildFetchClient", () => {
 		expect(durationMs).toBeGreaterThanOrEqual(20);
 	});
 });
+
+test.each(["bank", "gateway", "oauth"])(
+	"%s deadline cancels a detached response body",
+	async (api) => {
+		let cancelled = false;
+		const fetchImpl = (async () =>
+			new Response(
+				new ReadableStream({
+					cancel() {
+						cancelled = true;
+					},
+				}),
+			)) as unknown as typeof fetch;
+		const options = { timeoutMs: 10, fetch: fetchImpl };
+		if (api === "oauth") {
+			const oauth = new OAuthClient({ ...options, clientId: "id", clientSecret: "secret" });
+			await expect(oauth.introspect("test")).rejects.toThrow(/timed out/);
+		} else {
+			const operation =
+				api === "bank"
+					? TochkaClient.sandbox(options).acquiring.payments.capture("op")
+					: new PayGatewayClient({
+							...options,
+							token: "test",
+							baseUrl: "https://pay.example",
+						}).payments.createRefundRetryForm("s", "p", "r");
+			await expect(operation).rejects.toBeInstanceOf(TochkaUnknownOutcomeError);
+		}
+		expect(cancelled).toBe(true);
+	},
+);
+
+test.each(["bank", "gateway"])(
+	"%s retry does not await a stalled stream cancellation",
+	async (api) => {
+		let calls = 0;
+		const fetchImpl = (async () =>
+			++calls === 1
+				? new Response(new ReadableStream({ cancel: () => new Promise<void>(() => {}) }), {
+						status: 503,
+						headers: { "Retry-After": "0" },
+					})
+				: Response.json({ Data: {} })) as unknown as typeof fetch;
+		const operation =
+			api === "bank"
+				? TochkaClient.sandbox({ fetch: fetchImpl }).accounts.list()
+				: new PayGatewayClient({
+						fetch: fetchImpl,
+						token: "test",
+						baseUrl: "https://pay.example",
+					}).request("GET", "/read");
+		await operation;
+		expect(calls).toBe(2);
+	},
+);

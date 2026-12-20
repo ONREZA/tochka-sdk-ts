@@ -5,13 +5,12 @@ import {
 	isAbortError,
 	isReadOnlyMethod,
 	isRetryableMethod,
-	parseRetryAfter,
 	type RetryOptions,
 	resolveRetryOptions,
 	sleep,
 	waitAfterNetworkFailure,
 } from "../core/retry.js";
-import { TochkaError, type TochkaErrorPayload } from "../errors/index.js";
+import { httpError, isObject, parseJson, readResponseText } from "../core/response.js";
 import { type BodySigner, createBodySigner, type PrivateKeyInput } from "./signature.js";
 
 export interface PayGatewayClientOptions {
@@ -163,58 +162,23 @@ export class PayGatewayClient {
 			retry: init.retry === false ? null : retry,
 		});
 
-		const trimmed = text.trim();
 		const request = { url, method: upperMethod };
-		let parsed: unknown;
-		if (trimmed === "") {
-			if (response.ok && upperMethod !== "HEAD" && ![204, 205].includes(response.status)) {
-				throw createTransportError(
-					`PayGateway: empty JSON response from ${url} (HTTP ${response.status})`,
-					request,
-				);
-			}
-			parsed = undefined;
-		} else if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-			try {
-				parsed = JSON.parse(text);
-			} catch {
-				if (response.ok) {
-					throw createTransportError(
-						`PayGateway: malformed JSON response from ${url} (HTTP ${response.status})`,
-						request,
-					);
-				}
-				parsed = text;
-			}
-		} else {
-			parsed = text;
-		}
+		if (!response.ok) throw httpError(response, request, text);
+		if (
+			upperMethod === "HEAD" ||
+			(upperMethod === "DELETE" && [204, 205].includes(response.status))
+		)
+			return undefined as T;
 
-		if (!response.ok) {
-			throw TochkaError.from({
-				status: response.status,
-				url,
-				method: upperMethod,
-				payload: parsed && typeof parsed === "object" ? (parsed as TochkaErrorPayload) : undefined,
-				rawBody: text,
-				retryAfterMs: parseRetryAfter(response.headers.get("retry-after")),
-			});
-		}
-		if (parsed !== undefined && typeof parsed !== "object") {
-			throw createTransportError(
-				`PayGateway: expected JSON object on 2xx, got ${typeof parsed} (status ${response.status})`,
-				request,
-			);
-		}
-		// Успешные ответы pay-gateway приходят в Open Banking-конверте
-		// `{ Data, Links, Meta }` (см. примеры create-payment / get-payment в доках).
-		// Возвращаем полезную нагрузку из `Data`; ответы без конверта (если такие
-		// есть) пропускаем как есть. Ответы-ошибки сюда не доходят — они плоские и
-		// обрабатываются выше через `TochkaError.from`.
-		if (parsed && typeof parsed === "object" && "Data" in (parsed as object)) {
-			return (parsed as { Data: unknown }).Data as T;
-		}
-		return parsed as T;
+		const parsed = parseJson(text);
+		// Retain flat responses for older endpoints. Lists are only valid on reads.
+		const wrapped = isObject(parsed) && ("Data" in parsed || "Links" in parsed || "Meta" in parsed);
+		const data = wrapped ? parsed.Data : parsed;
+		if (isObject(data) || (isReadOnlyMethod(upperMethod) && Array.isArray(data))) return data as T;
+		throw createTransportError(
+			`PayGateway: invalid JSON response from ${url} (HTTP ${response.status})`,
+			request,
+		);
 	}
 
 	private shouldSign(method: string, path: string): boolean {
@@ -276,10 +240,11 @@ export class PayGatewayClient {
 				const retryDelay = getResponseRetryDelay(response, attempt, maxAttempts, retry);
 				if (retryDelay === null) {
 					if (!response.ok) errorResponse = response;
-					return { response, text: await response.text() };
+					const signal = opts.signal || opts.timeoutMs ? ac.signal : undefined;
+					return { response, text: await readResponseText(response, signal) };
 				}
 				delay = retryDelay;
-				await response.body?.cancel().catch(() => undefined);
+				void response.body?.cancel().catch(() => undefined);
 			} catch (err) {
 				const aborted = isAbortError(err) || ac.signal.aborted || opts.signal?.aborted;
 				if (
@@ -293,13 +258,7 @@ export class PayGatewayClient {
 						throw opts.signal.reason;
 					}
 					if (errorResponse && isReadOnlyMethod(opts.method)) {
-						throw TochkaError.from({
-							status: errorResponse.status,
-							url,
-							method: opts.method,
-							retryAfterMs: parseRetryAfter(errorResponse.headers.get("retry-after")),
-							cause: err,
-						});
+						throw httpError(errorResponse, { url, method: opts.method }, undefined, err);
 					}
 					const detail = err instanceof Error ? `: ${err.message}` : "";
 					throw createTransportError(

@@ -4,6 +4,7 @@
  */
 
 import type { components, paths } from "../_generated/pay-gateway.js";
+import { isObject } from "../core/response.js";
 import {
 	type VerifyWebhookOptions,
 	verifyWebhookJwt,
@@ -110,6 +111,12 @@ const PAYLOAD_TYPES = {
 	>["payloadType"];
 };
 
+const THREE_DS_FLOW_TYPES = Object.keys({
+	THREE_DS_V1: true,
+	THREE_DS_V2_FRICTIONLESS: true,
+	THREE_DS_V2_CHALLENGE: true,
+	NON_THREE_DS: true,
+} satisfies Record<NonNullable<Schemas["CardPaymentMethodResult"]["threeDsFlowType"]>, true>);
 const PAYMENT_METHOD_TYPES = Object.keys({
 	CARD: true,
 	SBP_CUSTOMER_PRESENTED_QR: true,
@@ -204,26 +211,57 @@ export async function verifyPayGatewayWebhook(
 	return payload as unknown as PayGatewayWebhookEvent;
 }
 
+function assertOperation(payload: Record<string, unknown>): void {
+	assertMoney(payload.amount, "amount");
+	assertStatus(payload.status);
+	assertOptionalStrings(payload, ["callbackUrl", "comment"]);
+}
+
 function assertPaymentPayload(payload: Record<string, unknown>): void {
 	assertStrings(payload, ["paymentUid", "createdDateTime", "metadata"]);
-	assertMoney(payload.amount, "amount");
+	assertOperation(payload);
 	assertMoney(payload.refundedAmount, "refundedAmount");
 	assertChargebackSummary(payload.chargebackSummary);
 	assertPaymentMethod(payload.paymentMethod);
-	assertStatus(payload.status);
 	assertBoolean(payload, "isTest");
+	assertOptionalString(payload, "orderUid");
+	const { customer, requirements } = payload;
+	if (customer !== undefined) {
+		assertRecord(customer, "customer");
+		assertOptionalStrings(customer, [
+			"account",
+			"email",
+			"phone",
+			"firstName",
+			"middleName",
+			"lastName",
+			"simpleAddress",
+			"fingerprint",
+		]);
+		if (customer.address !== undefined) {
+			assertRecord(customer.address, "customer.address");
+			assertOptionalStrings(customer.address, ["city", "country", "region", "details"]);
+		}
+	}
+	if (requirements !== undefined) {
+		assertRecord(requirements, "requirements");
+		assertString(requirements, "type");
+		if ("paymentUrl" in requirements) {
+			if ("acsUrl" in requirements || "paReq" in requirements)
+				throw shapeError("Conflicting payment requirements");
+			assertString(requirements, "paymentUrl");
+		} else assertStrings(requirements, ["acsUrl", "paReq"]);
+	}
 }
 
 function assertCapturePayload(payload: Record<string, unknown>): void {
 	assertStrings(payload, ["captureUid", "createdDateTime"]);
-	assertMoney(payload.amount, "amount");
-	assertStatus(payload.status);
+	assertOperation(payload);
 }
 
 function assertRefundPayload(payload: Record<string, unknown>): void {
 	assertStrings(payload, ["refundUid", "createdDateTime", "metadata"]);
-	assertMoney(payload.amount, "amount");
-	assertStatus(payload.status);
+	assertOperation(payload);
 	if (payload.refundMethodResult !== undefined) {
 		const result = payload.refundMethodResult;
 		assertRecord(result, "refundMethodResult");
@@ -260,34 +298,49 @@ function assertPaymentMethod(value: unknown): void {
 	assertEnum(value, "type", PAYMENT_METHOD_TYPES);
 	switch (value.type) {
 		case "CARD":
-			assertEnum(value, "captureMode", ["AUTO", "MANUAL"]);
-			assertString(value, "maskedPan");
-			assertMoney(value.capturedAmount, "paymentMethod.capturedAmount");
-			break;
 		case "SAVED_CARD":
 			assertEnum(value, "captureMode", ["AUTO", "MANUAL"]);
-			assertString(value, "token");
 			assertMoney(value.capturedAmount, "paymentMethod.capturedAmount");
-			break;
+			assertOptionalStrings(value, ["rrn", "authCode", "expirationDate"]);
+			if (value.type === "SAVED_CARD") {
+				assertString(value, "token");
+				assertOptionalString(value, "maskedPan");
+				return;
+			}
+			assertString(value, "maskedPan");
+			assertOptionalString(value, "holderName");
+			if (value.threeDsFlowType !== undefined)
+				assertEnum(value, "threeDsFlowType", THREE_DS_FLOW_TYPES);
+			if (value.tokenizationCredentials !== undefined) {
+				const credentials = value.tokenizationCredentials;
+				assertRecord(credentials, "tokenizationCredentials");
+				assertOptionalString(credentials, "trn");
+				if (credentials.token !== undefined) {
+					assertRecord(credentials.token, "tokenizationCredentials.token");
+					assertString(credentials.token, "value");
+				}
+			}
+			return;
 		case "YANDEX":
 			assertEnum(value, "cardCaptureMode", ["AUTO", "MANUAL"]);
 			assertMoney(value.capturedAmount, "paymentMethod.capturedAmount");
 			assertYandexCart(value.cart);
-			break;
-		case "SBP_CASH_REGISTER_QRC":
-		case "DIGITAL_RUBLE_CASH_REGISTER_QRC":
-			assertStrings(value, ["qrcId", "activationUid"]);
-			break;
-		default:
-			assertString(value, "qrcId");
+			return;
 	}
+	assertString(value, "qrcId");
+	assertOptionalString(value, "merchantQrcId");
+	if (value.type === "SBP_CASH_REGISTER_QRC" || value.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC")
+		assertString(value, "activationUid");
 	if (
 		value.type === "DIGITAL_RUBLE" ||
 		value.type === "DIGITAL_RUBLE_TOKEN" ||
 		value.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC"
-	) {
+	)
 		assertOptionalString(value, "operationId");
-		assertOptionalString(value, "merchantQrcId");
+	else {
+		assertOptionalString(value, "nspkTransactionId");
+		if (value.type === "SBP" || value.type === "SBP_CASH_REGISTER_QRC")
+			assertOptionalStrings(value, ["payerName", "payerPhoneNumber"]);
 	}
 }
 
@@ -317,7 +370,7 @@ function assertStatus(value: unknown): void {
 }
 
 function assertRecord(value: unknown, name: string): asserts value is Record<string, unknown> {
-	if (!value || typeof value !== "object" || Array.isArray(value)) {
+	if (!isObject(value)) {
 		throw shapeError(`Expected ${name} to be an object`);
 	}
 }
@@ -330,6 +383,10 @@ function assertString(record: Record<string, unknown>, field: string): void {
 
 function assertStrings(record: Record<string, unknown>, fields: readonly string[]): void {
 	for (const field of fields) assertString(record, field);
+}
+
+function assertOptionalStrings(record: Record<string, unknown>, fields: readonly string[]): void {
+	for (const field of fields) assertOptionalString(record, field);
 }
 
 function assertOptionalString(record: Record<string, unknown>, field: string): void {

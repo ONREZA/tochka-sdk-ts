@@ -23,7 +23,7 @@ try {
 	for (
 		let start = output.lastIndexOf("[");
 		start >= 0;
-		start = output.lastIndexOf("[", start - 1)
+		start = start === 0 ? -1 : output.lastIndexOf("[", start - 1)
 	) {
 		try {
 			const candidate = JSON.parse(output.slice(start)) as PackResult;
