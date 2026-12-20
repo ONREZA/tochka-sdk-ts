@@ -74,6 +74,48 @@ export function buildFetchClient(init: TochkaFetchInit): TochkaFetchClient {
 	client.use(timeoutMiddleware(init.timeoutMs));
 	const telemetry = telemetryMiddleware(init);
 	if (telemetry) client.use(telemetry);
+
+	// openapi-fetch parses JSON after all middleware has run. Read mutation responses
+	// as text so a missing confirmation can be distinguished from a pre-send error.
+	const send = client.request as (
+		method: string,
+		path: string,
+		options: { parseAs?: string },
+	) => Promise<{ data?: unknown; response: Response }>;
+	async function request(method: string, path: string, options: { parseAs?: string } = {}) {
+		if (isReadOnlyMethod(method) || (options.parseAs && options.parseAs !== "json"))
+			return send(method, path, options);
+		const result = await send(method, path, { ...options, parseAs: "text" });
+		const { data, response } = result;
+		if (!response.ok) return result;
+		if (typeof data === "string" && data.length > 0) {
+			try {
+				const envelope: unknown = JSON.parse(data);
+				if (
+					envelope &&
+					typeof envelope === "object" &&
+					"Data" in envelope &&
+					typeof envelope.Data === "object" &&
+					envelope.Data !== null &&
+					!Array.isArray(envelope.Data)
+				)
+					return { data: envelope, response };
+			} catch {
+				// JSON parser errors can include payment data.
+			}
+		}
+		throw createTransportError(
+			`Invalid mutation response for ${method.toUpperCase()} ${path} (HTTP ${response.status})`,
+			{
+				method: method.toUpperCase(),
+				url: response.url || path,
+			},
+		);
+	}
+	client.request = request as TochkaFetchClient["request"];
+	client.POST = request.bind(null, "POST") as TochkaFetchClient["POST"];
+	client.PUT = request.bind(null, "PUT") as TochkaFetchClient["PUT"];
+	client.DELETE = request.bind(null, "DELETE") as TochkaFetchClient["DELETE"];
 	return client;
 }
 

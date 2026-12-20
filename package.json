@@ -2,7 +2,7 @@
 	"name": "tochka-sdk-ts",
 	"private": true,
 	"type": "module",
-	"packageManager": "bun@1.4.5",
+	"packageManager": "bun@1.5.0",
 	"workspaces": [
 		"packages/*"
 	],
@@ -11,10 +11,10 @@
 		"test": "bun test --parallel tools packages/tochka-sdk/test/unit",
 		"test:tools": "bun test --parallel tools",
 		"typecheck": "bun --filter='@onreza/*' run typecheck",
-		"typecheck:tools": "node node_modules/@typescript/native/bin/tsc --noEmit --stableTypeOrdering --checkers 1 -p tsconfig.tools.json",
+		"typecheck:tools": "bun check --stableTypeOrdering --threads=1 -p tsconfig.tools.json",
 		"typecheck:portable": "bun --filter='@onreza/*' run typecheck:portable",
-		"lint": "oxlint --deny-warnings .",
-		"lint:fix": "oxlint --fix --deny-warnings .",
+		"lint": "bun lint --no-script --max-warnings=0 .",
+		"lint:fix": "bun lint --no-script --fix --max-warnings=0 .",
 		"format": "bun fmt",
 		"gen": "bun tools/gen.ts",
 		"gen:check": "bun tools/gen.ts --check",
@@ -30,18 +30,16 @@
 	},
 	"devDependencies": {
 		"@types/bun": "catalog:",
-		"lefthook": "2.3.2",
+		"lefthook": "2.3.3",
 		"openapi-typescript": "7.13.0",
-		"oxlint": "1.97.0",
 		"typescript": "catalog:",
-		"@typescript/native": "catalog:"
+		"@typescript/native": "npm:typescript@7.1.2"
 	},
 	"engines": {
 		"node": ">=24"
 	},
 	"catalog": {
-		"@types/bun": "1.4.5",
-		"typescript": "6.0.3",
-		"@typescript/native": "npm:typescript@7.0.2"
+		"@types/bun": "1.5.0",
+		"typescript": "6.0.3"
 	}
 }

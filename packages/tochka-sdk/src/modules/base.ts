@@ -22,7 +22,10 @@ export abstract class BaseModule {
 	}
 
 	/** Распаковать ответ вида `{ Data: { result: boolean } }`. */
-	protected unwrapBoolean(data: { Data: unknown } | undefined, operation: string): boolean {
+	protected unwrapBoolean(
+		data: { Data: { result: boolean } } | undefined,
+		operation: string,
+	): boolean {
 		const inner = this.unwrap(data, operation);
 		if (
 			inner &&

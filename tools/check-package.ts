@@ -87,6 +87,17 @@ try {
 			const esm = await import(name);
 			if (typeof esm[symbol] !== "function") throw new Error(\`Missing ESM export \${name}.\${symbol}\`);
 		}));
+		const { TochkaClient } = await import("@onreza/tochka-sdk");
+		const { TochkaUnknownOutcomeError } = await import("@onreza/tochka-sdk/errors");
+		const bank = TochkaClient.sandbox({
+			fetch: async (request) => request.url.endsWith("/account")
+				? Response.json({ Data: { qrcId: "qr", accountId: "account" } })
+				: new Response("{"),
+		});
+		const changed = await bank.sbp.cashboxQrCodes.changeAccount("qr", { accountId: "account" });
+		if (changed.accountId !== "account") throw new Error("Missing QR account confirmation");
+		const outcome = await bank.acquiring.payments.capture("op").catch(error => error);
+		if (!(outcome instanceof TochkaUnknownOutcomeError)) throw new Error("Missing unknown outcome");
 	`;
 	for (const runtime of ["node", "bun"]) {
 		const smokeProcess = Bun.spawn([runtime, "--input-type=module", "-e", script], {
@@ -99,12 +110,17 @@ try {
 	}
 
 	const consumerSource = `
-import { TochkaClient, type PaymentForSign, type SbpCustomerInfo } from "@onreza/tochka-sdk";
+import { TochkaClient, type ChangeCashboxAccountResponse, type ActivatedCashboxQrCode, type CashboxQrCodeStatus, type CashboxQrCodeOperation, type PaymentForSign, type SbpCustomerInfo } from "@onreza/tochka-sdk";
 import { verifyWebhook, type IncomingDigitalRublePaymentWebhook, type TochkaWebhookEvent } from "@onreza/tochka-sdk/webhooks";
-import { PayGatewayClient, type PayGatewayOperation, type CreateSbpFunctionalLinkRequest, type DigitalRubleTokenizationResult } from "@onreza/tochka-sdk/pay-gateway";
+import { PayGatewayClient, type PayGatewayOperation, type CreateSbpFunctionalLinkRequest, type DigitalRubleTokenizationResult, type DigitalRubleTokenIssuedWebhook, type DigitalRubleTokenRevokedWebhook, type PayGatewayWebhookEvent, type SbpTokenizationResult } from "@onreza/tochka-sdk/pay-gateway";
 import { TochkaError } from "@onreza/tochka-sdk/errors";
 
 const bank = new TochkaClient({ auth: { sandbox: true } });
+const cashbox = bank.sbp.cashboxQrCodes;
+const changed: Promise<ChangeCashboxAccountResponse> = cashbox.changeAccount("qr", { accountId: "account" });
+const activation: Promise<ActivatedCashboxQrCode> = cashbox.activate("qr", { amount: 100 });
+const qrStatus: Promise<CashboxQrCodeStatus> = cashbox.getStatus("qr");
+const operation: Promise<CashboxQrCodeOperation> = cashbox.getOperation("qr", "params");
 const gateway = new PayGatewayClient({ token: "test", baseUrl: "https://pay.example" });
 const dynamic: CreateSbpFunctionalLinkRequest = { siteUid: "site", qrcType: "DYNAMIC", amount: { amount: "1.00", currency: "RUB" } };
 const staticCode: CreateSbpFunctionalLinkRequest = { siteUid: "site", qrcType: "STATIC" };
@@ -133,7 +149,35 @@ function readMainWebhook(event: TochkaWebhookEvent): string | undefined {
     return event.operationId;
   }
 }
+function readLink(result: DigitalRubleTokenizationResult): string | undefined {
+  const status: "ACCEPTED" | "WAITING" | "CANCELED" = result.status;
+  if (status === "ACCEPTED") {
+    // @ts-expect-error The API makes token optional even when the status is ACCEPTED.
+    const unchecked: string = result.token;
+    return result.token;
+  }
+}
+function readDecision(event: PayGatewayWebhookEvent): string | undefined {
+  if (event.event === "digital-ruble-token-issued") {
+    const issued: DigitalRubleTokenIssuedWebhook = event;
+    const status: "ACCEPTED" = issued.payload.status;
+    return issued.payload.token;
+  }
+  if (event.event === "digital-ruble-token-revoked") {
+    const revoked: DigitalRubleTokenRevokedWebhook = event;
+    const status: "CANCELED" = revoked.payload.status;
+    return revoked.payload.token;
+  }
+  if (event.event === "sbp-token-issued") {
+    const member: string = event.payload.memberId;
+    return member;
+  }
+}
+function readSbp(result: SbpTokenizationResult): string {
+  return result.status === "ACCEPTED" ? result.memberId : result.qrcId;
+}
 function readPayment(operation: PayGatewayOperation): string | undefined {
+  if (operation.paymentMethod.type === "DIGITAL_RUBLE_TOKEN") return operation.paymentMethod.operationId;
   if (operation.paymentMethod.type === "DIGITAL_RUBLE") return operation.paymentMethod.operationId;
   if (operation.paymentMethod.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC") return operation.paymentMethod.activationUid;
   if (operation.paymentMethod.type === "YANDEX") return operation.paymentMethod.cart[0]?.productId;

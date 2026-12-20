@@ -1626,11 +1626,8 @@ export type components = {
              * @example true
              */
             saveCard?: boolean;
-            /**
-             * Время жизни платёжной ссылки в минутах
-             * @default 10080
-             */
-            ttl: number;
+            /** Время жизни платёжной ссылки в минутах */
+            ttl?: number;
         };
         /** AcquiringCreatePaymentOperationResponseDataModel */
         AcquiringCreatePaymentOperationResponseDataModel: {
@@ -1769,11 +1766,8 @@ export type components = {
              * @example osn
              */
             taxSystemCode?: components["schemas"]["TaxSystemCodeInput"];
-            /**
-             * Время жизни платёжной ссылки в минутах
-             * @default 10080
-             */
-            ttl: number;
+            /** Время жизни платёжной ссылки в минутах */
+            ttl?: number;
         };
         /** AcquiringCreatePaymentOperationWithReceiptResponseDataModel */
         AcquiringCreatePaymentOperationWithReceiptResponseDataModel: {
@@ -2439,16 +2433,14 @@ export type components = {
             daysInPeriod?: number;
             /**
              * Периодичность списания
-             * @default Month
              * @example Month
              */
-            period: components["schemas"]["AcquiringSubscriptionPeriodInput"];
+            period?: components["schemas"]["AcquiringSubscriptionPeriodInput"];
             /**
              * Количество списаний по подписке
-             * @default 12
              * @example 12
              */
-            trancheCount: number;
+            trancheCount?: number;
         };
         /** AcquiringSubscriptionListItemModel */
         AcquiringSubscriptionListItemModel: {
@@ -2601,9 +2593,8 @@ export type components = {
             /**
              * Currency
              * @description Валюта операции
-             * @default RUB
              */
-            currency: string;
+            currency?: string;
             /**
              * Назначение платежа
              * @example Оплата по счету № 1 от 01.01.2021. Без НДС
@@ -2611,10 +2602,9 @@ export type components = {
             paymentPurpose?: string;
             /**
              * Период использования QR-кода в минутах
-             * @default 5
              * @example 7
              */
-            ttl: number;
+            ttl?: number;
         };
         /** ActivateCashboxQrCodeResponseDataModel */
         ActivateCashboxQrCodeResponseDataModel: {
@@ -3169,11 +3159,10 @@ export type components = {
             permissions: components["schemas"]["ExternalConsentTypeEnum"][];
             /**
              * Статус разрешения
-             * @default AwaitingAuthorisation
              * @example AwaitingAuthorisation
              * @constant
              */
-            status: "AwaitingAuthorisation";
+            status?: "AwaitingAuthorisation";
             /**
              * Дата и время обновления статуса ресурса. Используется стандарт ISO8601
              * Format: date-time
@@ -4607,10 +4596,9 @@ export type components = {
             paymentNumber?: number;
             /**
              * Приоритет платежа
-             * @default 5
              * @example 5
              */
-            paymentPriority: string;
+            paymentPriority?: string;
             /**
              * Назначение платежа
              * @example Оплата по счету № 1 от 01.01.2021. Без НДС
@@ -4909,11 +4897,8 @@ export type components = {
         QrCodeImageParams: {
             /** Высота изображения (>=200, по умолчанию: 300) */
             height: number;
-            /**
-             * Тип контента
-             * @default image/png
-             */
-            mediaType: components["schemas"]["MediaTypeEnum"];
+            /** Тип контента */
+            mediaType?: components["schemas"]["MediaTypeEnum"];
             /** Ширина изображения (>=200, по умолчанию: 300) */
             width: number;
         };
@@ -4989,11 +4974,8 @@ export type components = {
         QRCodeRequestParams: {
             /** Высота изображения (>=200, по умолчанию: 300) */
             height: number;
-            /**
-             * Тип контента ("image/png" или "image/svg+xml" )
-             * @default image/png
-             */
-            mediaType: components["schemas"]["MediaTypeEnum"];
+            /** Тип контента ("image/png" или "image/svg+xml" ) */
+            mediaType?: components["schemas"]["MediaTypeEnum"];
             /** Ширина изображения (>=200, по умолчанию: 300) */
             width: number;
         };
@@ -5056,10 +5038,9 @@ export type components = {
             amount: number;
             /**
              * Единица измерения. По умолчанию - штуки
-             * @default шт.
              * @example шт.
              */
-            measure: components["schemas"]["Measure"];
+            measure?: components["schemas"]["Measure"];
             /** Название товара */
             name: string;
             /**
@@ -5187,10 +5168,9 @@ export type components = {
             totalTaxAmount?: number;
             /**
              * Период использования в минутах
-             * @default 4320
              * @example 60
              */
-            ttl: number;
+            ttl?: number;
             /** Уникальный идентификатор платежа, назначаемый получателем */
             uip?: string;
         };
@@ -5319,16 +5299,14 @@ export type components = {
             mcc: string;
             /**
              * Способ торговли ТСП
-             * @default REMOTE
              * @example REMOTE
              */
-            salesMode: components["schemas"]["SalesModeEnum"];
+            salesMode?: components["schemas"]["SalesModeEnum"];
             /**
              * Сценарий использования ТСП
-             * @default C2B
              * @example C2B
              */
-            scenario: components["schemas"]["ScenarioEnum"];
+            scenario?: components["schemas"]["ScenarioEnum"];
             /**
              * Индекс
              * @example 115184
@@ -5470,9 +5448,8 @@ export type components = {
             /**
              * Currency
              * @description Валюта операции
-             * @default RUB
              */
-            currency: string;
+            currency?: string;
             /**
              * Purpose
              * @description Назначение платежа

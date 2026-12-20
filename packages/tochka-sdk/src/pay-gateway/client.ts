@@ -177,11 +177,11 @@ export class PayGatewayClient {
 		} else if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
 			try {
 				parsed = JSON.parse(text);
-			} catch (err) {
+			} catch {
 				if (response.ok) {
 					throw createTransportError(
-						`PayGateway: malformed JSON response from ${url} (HTTP ${response.status}): ${(err as Error).message}`,
-						{ ...request, cause: err },
+						`PayGateway: malformed JSON response from ${url} (HTTP ${response.status})`,
+						request,
 					);
 				}
 				parsed = text;
@@ -265,6 +265,7 @@ export class PayGatewayClient {
 			const forwardAbort = () => ac.abort(opts.signal?.reason);
 			opts.signal?.addEventListener("abort", forwardAbort, { once: true });
 			let delay: number;
+			let errorResponse: Response | undefined;
 			try {
 				const response = await fetchImpl(url, {
 					method: opts.method,
@@ -273,14 +274,32 @@ export class PayGatewayClient {
 					signal: ac.signal,
 				});
 				const retryDelay = getResponseRetryDelay(response, attempt, maxAttempts, retry);
-				if (retryDelay === null) return { response, text: await response.text() };
+				if (retryDelay === null) {
+					if (!response.ok) errorResponse = response;
+					return { response, text: await response.text() };
+				}
 				delay = retryDelay;
 				await response.body?.cancel().catch(() => undefined);
 			} catch (err) {
 				const aborted = isAbortError(err) || ac.signal.aborted || opts.signal?.aborted;
-				if (aborted || !retry || !retry.retryOnNetworkError || attempt >= maxAttempts) {
+				if (
+					errorResponse ||
+					aborted ||
+					!retry ||
+					!retry.retryOnNetworkError ||
+					attempt >= maxAttempts
+				) {
 					if (opts.signal?.aborted && isReadOnlyMethod(opts.method)) {
 						throw opts.signal.reason;
+					}
+					if (errorResponse && isReadOnlyMethod(opts.method)) {
+						throw TochkaError.from({
+							status: errorResponse.status,
+							url,
+							method: opts.method,
+							retryAfterMs: parseRetryAfter(errorResponse.headers.get("retry-after")),
+							cause: err,
+						});
 					}
 					const detail = err instanceof Error ? `: ${err.message}` : "";
 					throw createTransportError(

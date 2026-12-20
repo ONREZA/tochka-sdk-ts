@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import openapiTS, { astToString } from "openapi-typescript";
 import {
-	normalizePayGatewaySpec,
+	normalizeSpec,
 	openApiFingerprint,
 	parseOpenApi,
 	stripUnmappedDiscriminators,
@@ -14,7 +14,7 @@ async function compileNormalized(document: ReturnType<typeof parseOpenApi>, assi
 	const directory = await mkdtemp(resolve(tmpdir(), "openapi-types-"));
 	try {
 		const ast = await openapiTS(
-			normalizePayGatewaySpec(document) as unknown as Parameters<typeof openapiTS>[0],
+			normalizeSpec(document, "pay-gateway") as unknown as Parameters<typeof openapiTS>[0],
 		);
 		const file = resolve(directory, "types.ts");
 		await writeFile(file, `${astToString(ast)}\n${assignments}`);
@@ -155,7 +155,7 @@ test("normalization leaves example and default payload objects unchanged", () =>
 			},
 		},
 	});
-	const normalized = normalizePayGatewaySpec(document);
+	const normalized = normalizeSpec(document, "pay-gateway");
 	expect(normalized.components).toEqual({
 		schemas: {
 			Item: {
@@ -261,6 +261,7 @@ test("normalizes optional defaults only in transitive request-only schemas", () 
 			schemas: { Child: { properties: { optional: { default?: string } } } };
 		}
 	).schemas.Child.properties.optional.default;
-	expect(normalizePayGatewaySpec(document)).toEqual(expected);
+	expect(normalizeSpec(document, "pay-gateway")).toEqual(expected);
+	expect(normalizeSpec(document, "tochka")).toEqual(expected);
 	expect(document).toEqual(before);
 });

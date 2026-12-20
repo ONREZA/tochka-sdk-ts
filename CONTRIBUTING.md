@@ -4,15 +4,17 @@
 
 ## Требования
 
-- [Bun](https://bun.sh) 1.4.5 — рантайм, форматирование, test-раннер и package manager
+- [Bun](https://bun.sh) 1.5.0 — рантайм, форматирование, test-раннер и package manager
 - Node 24+ — инструменты разработки, сборка и поддерживаемый рантайм SDK
 - Для локальных коммитов установите Cocogitto командой `cargo install cocogitto`.
   Git-хук вызывает `cog` из `PATH`. [Репозиторий Cocogitto](https://github.com/cocogitto/cocogitto)
 - `lefthook` ставится автоматически через `bun install`
 
-Проверки SDK, tests и tools используют TypeScript 7 (`@typescript/native`).
+SDK, тесты и инструменты проверяет встроенный в Bun 1.5 `bun check` (TypeScript 7.1).
+Для SDK отдельно проверяется конфигурация WebWorker без типов Bun и Node.
 TypeScript 6.0.3 нужен генератору и сборке деклараций с совместимым compiler API.
-Consumer types установленного npm-пакета проверяются TypeScript 6 и 7.
+Типы установленного npm-пакета проверяют оба компилятора из npm, TypeScript 6
+и TypeScript 7 (`@typescript/native`).
 
 ## Старт
 
@@ -26,8 +28,9 @@ bun run verify       # полный локальный CI-контур, все �
 ```
 
 Версия Bun задана в `packageManager`; CI читает её из `package.json`.
-Общий `@types/bun` закреплён в `catalog`, версии TypeScript разделены по ролям намеренно.
-`bun fmt` отвечает за форматирование, Oxlint — за проверки ошибок.
+Общие `@types/bun` и TypeScript 6 закреплены в `catalog`.
+`bun fmt` отвечает за форматирование. Встроенный `bun lint` читает правила и
+исключения из `.oxlintrc.json`. Предупреждения блокируют проверку.
 `bun run lint` проверяет код; `bun run lint:fix` применяет безопасные исправления.
 Сгенерированные файлы, спецификации и архивные страницы исключены из форматирования.
 

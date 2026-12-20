@@ -92,6 +92,59 @@ test("forCustomer uses its bound code after merging case-insensitive headers", a
 	expect(requests[0]?.get("Accept")).toBe("application/vnd.test+json");
 });
 
+test.each(["", "{", "null", "{}", '{"Data":null}', '{"Data":'])(
+	"capture reports unknown outcome for a missing confirmation (%j)",
+	async (body) => {
+		let calls = 0;
+		const client = TochkaClient.sandbox({
+			fetch: (async () => {
+				calls++;
+				return new Response(body);
+			}) as unknown as typeof globalThis.fetch,
+		});
+		await expect(client.acquiring.payments.capture("operation-1")).rejects.toBeInstanceOf(
+			TochkaUnknownOutcomeError,
+		);
+		expect(calls).toBe(1);
+	},
+);
+
+test.each([[false], [[]], ["invalid"]])("refund rejects non-object Data (%j)", async (Data) => {
+	const client = TochkaClient.sandbox({
+		fetch: (async () => Response.json({ Data })) as unknown as typeof globalThis.fetch,
+	});
+	await expect(client.acquiring.payments.refund("op", { amount: 1 })).rejects.toBeInstanceOf(
+		TochkaUnknownOutcomeError,
+	);
+});
+
+test("mutation keeps explicit raw response parsing and errors before dispatch", async () => {
+	const path = "/acquiring/v1.0/payments/{operationId}/capture";
+	const client = TochkaClient.sandbox({
+		fetch: (async () => new Response("plain")) as unknown as typeof globalThis.fetch,
+	});
+	const result = await client.rawFetch.POST(path, {
+		params: { path: { operationId: "op" } },
+		parseAs: "text",
+	});
+	expect(result.data).toBe("plain");
+	await expect(
+		client.rawFetch.request("post", path, { params: { path: { operationId: "op" } } }),
+	).rejects.toBeInstanceOf(TochkaUnknownOutcomeError);
+	const failure = new SyntaxError("auth");
+	const broken = new TochkaClient({
+		auth: {
+			custom: {
+				getHeaders() {
+					throw failure;
+				},
+			},
+		},
+		fetch: (async () => expect.unreachable()) as unknown as typeof globalThis.fetch,
+	});
+	await expect(broken.acquiring.payments.capture("op")).rejects.toBe(failure);
+});
+
 test.each([{}, { result: "false" }, { result: null }])(
 	"capture rejects a malformed boolean result: %j",
 	async (Data) => {
@@ -110,6 +163,26 @@ test("capture preserves a false boolean result", async () => {
 			Response.json({ Data: { result: false } })) as unknown as typeof globalThis.fetch,
 	});
 	expect(await client.acquiring.payments.capture("operation-1")).toBe(false);
+});
+
+test("an interrupted 429 read retains the server delay and the read failure", async () => {
+	const failure = new Error("body interrupted");
+	let calls = 0;
+	const client = TochkaClient.sandbox({
+		fetch: (async () => {
+			calls++;
+			return new Response(new ReadableStream({ start: (stream) => stream.error(failure) }), {
+				status: 429,
+				headers: { "Retry-After": "3600" },
+			});
+		}) as unknown as typeof globalThis.fetch,
+	});
+	await expect(client.accounts.list()).rejects.toMatchObject({
+		status: 429,
+		retryAfterMs: 3_600_000,
+		cause: { name: "TochkaNetworkError", cause: failure },
+	});
+	expect(calls).toBe(1);
 });
 
 test("an interrupted HTTP error body leaves a write outcome unknown", async () => {

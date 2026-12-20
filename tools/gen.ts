@@ -1,9 +1,8 @@
 #!/usr/bin/env bun
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import openapiTS, { astToString } from "openapi-typescript";
-import { normalizePayGatewaySpec, readOpenApi } from "./openapi.js";
+import { normalizeSpec, readOpenApi } from "./openapi.js";
 import { SPEC_TARGETS, type SpecTarget } from "./specs.js";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -20,12 +19,9 @@ function header(target: SpecTarget): string {
 
 async function generateTypes(target: SpecTarget): Promise<{ path: string; content: string }> {
 	console.log(`→ Generating ${target.label} types from ${target.path}`);
-	const source =
-		target.id === "pay-gateway"
-			? (normalizePayGatewaySpec(await readOpenApi(target.path)) as unknown as Parameters<
-					typeof openapiTS
-				>[0])
-			: pathToFileURL(target.path);
+	const source = normalizeSpec(await readOpenApi(target.path), target.id) as unknown as Parameters<
+		typeof openapiTS
+	>[0];
 	const ast = await openapiTS(source, {
 		alphabetize: true,
 		exportType: true,

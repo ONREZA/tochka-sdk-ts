@@ -53,8 +53,8 @@
     "prepack": "bun ../../tools/package-files.ts prepare && bun run build",
     "postpack": "bun ../../tools/package-files.ts clean",
     "test": "bun test --parallel test/unit",
-    "typecheck": "node node_modules/@typescript/native/bin/tsc --noEmit --stableTypeOrdering --checkers 1",
-    "typecheck:portable": "node node_modules/@typescript/native/bin/tsc --noEmit --stableTypeOrdering --checkers 1 -p tsconfig.portable.json",
+    "typecheck": "bun check --stableTypeOrdering --threads=1",
+    "typecheck:portable": "bun check --stableTypeOrdering --threads=1 -p tsconfig.portable.json",
     "test:integration": "bun test test/sandbox"
   },
   "dependencies": {
@@ -65,8 +65,7 @@
     "@arethetypeswrong/core": "0.18.5",
     "@types/bun": "catalog:",
     "publint": "0.3.25",
-    "tsdown": "0.23.9",
-    "typescript": "catalog:",
-    "@typescript/native": "catalog:"
+    "tsdown": "0.23.11",
+    "typescript": "catalog:"
   }
 }
