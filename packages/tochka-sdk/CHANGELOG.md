@@ -4,6 +4,17 @@ Changelog ведётся автоматически через
 [release-please](https://github.com/googleapis/release-please) на основе
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.8.0](https://github.com/ONREZA/tochka-sdk-ts/compare/v0.7.0...v0.8.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **tochka-sdk:** Handle WAITING, ACCEPTED and CANCELED for digital ruble links and check token presence. Handle new token webhooks, DIGITAL_RUBLE_TOKEN results and decline recommendations. Read accountId and qrcId from cashboxQrCodes.changeAccount instead of a boolean.
+
+### ✨ Features
+
+* **tochka-sdk:** sync API and adopt Bun 1.5 ([#52](https://github.com/ONREZA/tochka-sdk-ts/issues/52)) ([bc307b0](https://github.com/ONREZA/tochka-sdk-ts/commit/bc307b0a4e0bdbf3595d56e4cf5046a65c5a4c3a))
+
 ## [0.7.0](https://github.com/ONREZA/tochka-sdk-ts/compare/v0.6.0...v0.7.0) (2026-12-10)
 
 
