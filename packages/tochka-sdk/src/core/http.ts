@@ -1,11 +1,8 @@
 import createClient, { type Middleware } from "openapi-fetch";
 import type { paths } from "../_generated/schema.js";
 import type { AuthProvider } from "../auth/types.js";
-import {
-	TochkaError,
-	type TochkaErrorPayload,
-	TochkaUnknownOutcomeError,
-} from "../errors/index.js";
+import { TochkaUnknownOutcomeError } from "../errors/index.js";
+import { abortableBody, httpError, isObject, parseJson } from "./response.js";
 import {
 	computeBackoffMs,
 	createTransportError,
@@ -13,7 +10,6 @@ import {
 	isAbortError,
 	isReadOnlyMethod,
 	isRetryableMethod,
-	parseRetryAfter,
 	type RetryOptions,
 	sleep,
 	validateRetryOptions,
@@ -74,6 +70,34 @@ export function buildFetchClient(init: TochkaFetchInit): TochkaFetchClient {
 	client.use(timeoutMiddleware(init.timeoutMs));
 	const telemetry = telemetryMiddleware(init);
 	if (telemetry) client.use(telemetry);
+
+	// openapi-fetch parses JSON after all middleware has run. Read mutation responses
+	// as text so a missing confirmation can be distinguished from a pre-send error.
+	const send = client.request as (
+		method: string,
+		path: string,
+		options: { parseAs?: string },
+	) => Promise<{ data?: unknown; response: Response }>;
+	async function request(method: string, path: string, options: { parseAs?: string } = {}) {
+		if (isReadOnlyMethod(method) || (options.parseAs && options.parseAs !== "json"))
+			return send(method, path, options);
+		const result = await send(method, path, { ...options, parseAs: "text" });
+		const { data, response } = result;
+		if (!response.ok) return result;
+		const envelope = typeof data === "string" ? parseJson(data) : undefined;
+		if (isObject(envelope) && isObject(envelope.Data)) return { data: envelope, response };
+		throw createTransportError(
+			`Invalid mutation response for ${method.toUpperCase()} ${path} (HTTP ${response.status})`,
+			{
+				method: method.toUpperCase(),
+				url: response.url || path,
+			},
+		);
+	}
+	client.request = request as TochkaFetchClient["request"];
+	client.POST = request.bind(null, "POST") as TochkaFetchClient["POST"];
+	client.PUT = request.bind(null, "PUT") as TochkaFetchClient["PUT"];
+	client.DELETE = request.bind(null, "DELETE") as TochkaFetchClient["DELETE"];
 	return client;
 }
 
@@ -113,35 +137,20 @@ function timeoutMiddleware(timeoutMs: number | undefined): Middleware {
 				return response;
 			}
 			const state = timeoutStates.get(request);
-			const reader = response.body.getReader();
-			const body = new ReadableStream<Uint8Array>({
-				async pull(controller) {
-					try {
-						const { done, value } = await reader.read();
-						if (done) {
-							clearRequestTimeout(request);
-							controller.close();
-						} else controller.enqueue(value);
-					} catch (error) {
-						clearRequestTimeout(request);
-						if (!state?.timedOut && request.signal.aborted && isReadOnlyMethod(request.method)) {
-							controller.error(request.signal.reason);
-							return;
-						}
-						controller.error(
-							createTransportError(`Response body failed for ${request.method} ${request.url}`, {
-								url: request.url,
-								method: request.method,
-								cause: error,
-							}),
-						);
-					}
+			const body = abortableBody(
+				response.body,
+				request.signal,
+				() => clearRequestTimeout(request),
+				(error) => {
+					if (!state?.timedOut && request.signal.aborted && isReadOnlyMethod(request.method))
+						return request.signal.reason;
+					return createTransportError(`Response body failed for ${request.method} ${request.url}`, {
+						url: request.url,
+						method: request.method,
+						cause: error,
+					});
 				},
-				async cancel(reason) {
-					clearRequestTimeout(request);
-					await reader.cancel(reason);
-				},
-			});
+			);
 			const wrapped = new Response(body, {
 				status: response.status,
 				statusText: response.statusText,
@@ -199,27 +208,7 @@ function errorMiddleware(): Middleware {
 					throw cause;
 				bodyError = cause;
 			}
-			let payload: TochkaErrorPayload | undefined;
-			const trimmed = rawBody?.trimStart();
-			if (trimmed?.startsWith("{") || trimmed?.startsWith("[")) {
-				try {
-					payload = JSON.parse(trimmed) as TochkaErrorPayload;
-				} catch {}
-			}
-			const requestId =
-				response.headers.get("x-request-id") ??
-				response.headers.get("x-correlation-id") ??
-				undefined;
-			throw TochkaError.from({
-				status: response.status,
-				url: request.url,
-				method: request.method,
-				requestId,
-				payload,
-				rawBody,
-				retryAfterMs: parseRetryAfter(response.headers.get("retry-after")),
-				cause: bodyError,
-			});
+			throw httpError(response, request, rawBody, bodyError);
 		},
 	};
 }
@@ -311,7 +300,7 @@ export function makeRetryingFetch(
 			}
 			const retryDelay = getResponseRetryDelay(response, attempt, maxAttempts, opts);
 			if (retryDelay === null) return response;
-			await response.body?.cancel().catch(() => undefined);
+			void response.body?.cancel().catch(() => undefined);
 			await sleep(retryDelay, signal);
 		}
 		throw new Error("makeRetryingFetch: unreachable — validateRetryOptions should prevent this");

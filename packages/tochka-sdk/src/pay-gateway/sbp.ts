@@ -22,7 +22,8 @@ export type CreateSbpFunctionalLinkRequest = (
 
 export type CreateSbpFunctionalLinkResponse = Schemas["QRCodeResponseDTO"];
 export type SbpFunctionalLinkPayments = Schemas["PaymentResponseDTO"][];
-export type SbpTokenizationResult = Schemas["Accepted"] | Schemas["Rejected"];
+export type SbpTokenizationResult =
+	(Schemas["Accepted"] & { memberId: string }) | Schemas["Rejected"];
 export type SbpTokenizationStatus = SbpTokenizationResult["status"];
 
 /**

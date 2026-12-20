@@ -94,6 +94,20 @@ test("malformed 2xx after a refund form mutation has an unknown outcome", async 
 	}
 });
 
+test("malformed payment JSON does not expose parser diagnostics", async () => {
+	const client = new PayGatewayClient({
+		token: "jwt",
+		baseUrl: "https://pay.example",
+		fetch: (async () => new Response("{invalid}")) as unknown as typeof globalThis.fetch,
+	});
+	const failure = await client.request("POST", "/unsigned").catch((error: unknown) => error);
+	expect(failure).toBeInstanceOf(TochkaUnknownOutcomeError);
+	expect(failure).not.toHaveProperty("cause");
+	expect(failure).toMatchObject({
+		message: expect.stringContaining("(HTTP 200). The operation outcome is unknown"),
+	});
+});
+
 test("empty 200 after a refund form mutation has an unknown outcome", async () => {
 	const client = new PayGatewayClient({
 		token: "jwt",
@@ -206,23 +220,54 @@ test("PayGateway: excluded 429 is not replayed", async () => {
 	expect(calls).toBe(1);
 });
 
-test("PayGateway: an over-budget header does not hide an unread mutation response", async () => {
+test.each(["GET", "POST"])("PayGateway: unread 429 cannot restart %s retries", async (method) => {
+	const failure = new Error("body lost");
+	let calls = 0;
+	const client = new PayGatewayClient({
+		token: "jwt",
+		baseUrl: "https://pay.example",
+		retry: { retryableMethods: new Set(["GET", "POST"]), initialDelayMs: 0, maxDelayMs: 1 },
+		fetch: (async () => {
+			calls++;
+			return new Response(new ReadableStream({ start: (stream) => stream.error(failure) }), {
+				status: 429,
+				headers: { "Retry-After": "3600" },
+			});
+		}) as unknown as typeof globalThis.fetch,
+	});
+	const request = client.request(method, "/unsigned");
+	if (method === "GET") {
+		await expect(request).rejects.toMatchObject({
+			name: "TochkaError",
+			status: 429,
+			retryAfterMs: 3_600_000,
+			cause: failure,
+		});
+	} else {
+		await expect(request).rejects.toBeInstanceOf(TochkaUnknownOutcomeError);
+	}
+	expect(calls).toBe(1);
+});
+
+test("PayGateway: caller abort takes precedence over an unread 429", async () => {
+	const abort = new AbortController();
 	const client = new PayGatewayClient({
 		token: "jwt",
 		baseUrl: "https://pay.example",
 		fetch: (async () =>
 			new Response(
 				new ReadableStream({
-					start(controller) {
-						controller.error(new Error("body lost"));
+					start(stream) {
+						abort.abort(null);
+						stream.error(new Error("cancelled"));
 					},
 				}),
-				{ status: 503, headers: { "Retry-After": "3600" } },
+				{ status: 429, headers: { "Retry-After": "3600" } },
 			)) as unknown as typeof globalThis.fetch,
 	});
-	await expect(client.request("POST", "/unsigned-mutation", {})).rejects.toBeInstanceOf(
-		TochkaUnknownOutcomeError,
-	);
+	await expect(
+		client.request("GET", "/read", undefined, { signal: abort.signal }),
+	).rejects.toBeNull();
 });
 
 test("PayGateway: aborting an allowed server wait preserves the caller reason", async () => {
@@ -256,4 +301,55 @@ test("PayGateway: a pre-aborted write preserves a null reason without dispatch",
 		client.request("DELETE", "/write", undefined, { signal: AbortSignal.abort(null) }),
 	).rejects.toBeNull();
 	expect(calls).toBe(0);
+});
+
+test("gateway rejects a missing object confirmation but allows list reads", async () => {
+	for (const value of [
+		[],
+		{ Links: {}, Meta: {} },
+		{ Data: null },
+		{ Data: false },
+		{ Data: [] },
+		undefined,
+	]) {
+		const client = new PayGatewayClient({
+			token: "test",
+			baseUrl: "https://pay.example",
+			fetch: (async () =>
+				value === undefined
+					? new Response(null, { status: 204 })
+					: Response.json(value)) as unknown as typeof fetch,
+		});
+		await expect(client.payments.createRefundRetryForm("s", "p", "r")).rejects.toBeInstanceOf(
+			TochkaUnknownOutcomeError,
+		);
+		if (Array.isArray(value) || Array.isArray(value?.Data))
+			expect(await client.payments.listRefunds("s", "p")).toEqual([]);
+	}
+});
+
+test("gateway retains the provider request ID even when reading an error fails", async () => {
+	for (const broken of [false, true]) {
+		const client = new PayGatewayClient({
+			token: "test",
+			baseUrl: "https://pay.example",
+			retry: false,
+			fetch: (async () =>
+				new Response(
+					broken
+						? new ReadableStream({
+								start(c) {
+									c.error(new Error("lost"));
+								},
+							})
+						: "{}",
+					{ status: 429, headers: { "x-correlation-id": "id", "Retry-After": "45" } },
+				)) as unknown as typeof fetch,
+		});
+		await expect(client.request("GET", "/read")).rejects.toMatchObject({
+			status: 429,
+			requestId: "id",
+			retryAfterMs: 45000,
+		});
+	}
 });

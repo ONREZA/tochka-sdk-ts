@@ -31,6 +31,19 @@ test("digital ruble account linking sends the tokenization purpose and unwraps t
 	);
 });
 
+test.each(["WAITING", "CANCELED"])(
+	"digital ruble result preserves %s without a token",
+	async (status) => {
+		const result = { status, metadata: "{}", qrcId: "q1" };
+		const client = new PayGatewayClient({
+			token: "jwt",
+			baseUrl: "https://pay.example",
+			fetch: (async () => Response.json({ Data: result })) as unknown as typeof fetch,
+		});
+		expect(await client.digitalRubleTokenization.getResult("site", "q1", "NSPK")).toEqual(result);
+	},
+);
+
 test("digital ruble tokenization creation never retries a lost response body, even with POST retries enabled", async () => {
 	let calls = 0;
 	const client = new PayGatewayClient({

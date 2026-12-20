@@ -130,9 +130,14 @@ export function stripUnmappedDiscriminators(value: unknown): unknown {
 	return normalized;
 }
 
-export function normalizePayGatewaySpec(document: OpenApiDocument): OpenApiDocument {
-	// Defaults do not require callers to send a property; keep shared response guarantees intact.
-	const normalized = stripUnmappedDiscriminators(document) as OpenApiDocument;
+export function normalizeSpec(
+	document: OpenApiDocument,
+	specId: "tochka" | "pay-gateway",
+): OpenApiDocument {
+	const normalized =
+		specId === "pay-gateway"
+			? (stripUnmappedDiscriminators(document) as OpenApiDocument)
+			: structuredClone(document);
 	const requestNodes = new Set<object>();
 	const responseNodes = new Set<object>();
 	function resolveRef(ref: string): unknown {
@@ -143,34 +148,37 @@ export function normalizePayGatewaySpec(document: OpenApiDocument): OpenApiDocum
 		}
 		return target;
 	}
-	// The Yandex variants repeat the base enum, but describe only the YANDEX method.
-	for (const name of ["YandexPaymentMethod", "YandexPaymentMethodResult"]) {
-		const schema = resolveRef(`#/components/schemas/${name}`);
-		if (!isRecord(schema) || !Array.isArray(schema.allOf)) continue;
-		for (const part of schema.allOf) {
-			if (!isRecord(part) || !isRecord(part.properties)) continue;
-			const type = part.properties.type;
-			if (isRecord(type) && Array.isArray(type.enum) && type.enum.includes("YANDEX")) {
-				type.enum = ["YANDEX"];
+	if (specId === "pay-gateway") {
+		// The Yandex variants repeat the base enum, but describe only the YANDEX method.
+		for (const name of ["YandexPaymentMethod", "YandexPaymentMethodResult"]) {
+			const schema = resolveRef(`#/components/schemas/${name}`);
+			if (!isRecord(schema) || !Array.isArray(schema.allOf)) continue;
+			for (const part of schema.allOf) {
+				if (!isRecord(part) || !isRecord(part.properties)) continue;
+				const type = part.properties.type;
+				if (isRecord(type) && Array.isArray(type.enum) && type.enum.includes("YANDEX")) {
+					type.enum = ["YANDEX"];
+				}
 			}
 		}
+		// An unconstrained allOf base must not become Record<string, never> and reject child fields.
+		visitSchemas(normalized, (schema) => {
+			if (!Array.isArray(schema.allOf)) return;
+			for (const part of schema.allOf) {
+				const base =
+					isRecord(part) && typeof part.$ref === "string" && part.$ref.startsWith("#/")
+						? resolveRef(part.$ref)
+						: part;
+				if (
+					isRecord(base) &&
+					base.type === "object" &&
+					Object.keys(base).every((key) => ["type", "title", "description"].includes(key))
+				)
+					base.additionalProperties = true;
+			}
+		});
 	}
-	// An unconstrained allOf base must not become Record<string, never> and reject child fields.
-	visitSchemas(normalized, (schema) => {
-		if (!Array.isArray(schema.allOf)) return;
-		for (const part of schema.allOf) {
-			const base =
-				isRecord(part) && typeof part.$ref === "string" && part.$ref.startsWith("#/")
-					? resolveRef(part.$ref)
-					: part;
-			if (
-				isRecord(base) &&
-				base.type === "object" &&
-				Object.keys(base).every((key) => ["type", "title", "description"].includes(key))
-			)
-				base.additionalProperties = true;
-		}
-	});
+	// Defaults do not require callers to send a property. Keep shared response guarantees intact.
 	function collect(value: unknown, nodes: Set<object>, namedSchemas = false) {
 		if (!value || typeof value !== "object" || nodes.has(value)) return;
 		nodes.add(value);

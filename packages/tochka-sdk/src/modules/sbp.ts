@@ -33,6 +33,12 @@ export type CashboxQrCodeList =
 	components["schemas"]["GetCashboxQRCodeListResponseDataModel"]["Data"];
 export type ActivateCashboxQrCodeRequest =
 	components["schemas"]["ActivateCashboxQrCodeRequestModel"];
+export type ActivatedCashboxQrCode = components["schemas"]["ActivateCashboxQrCodeResponseModel"];
+export type CashboxQrCodeStatus = components["schemas"]["GetCashboxQrCodeStatusResponseModel"];
+export type CashboxQrCodeOperation =
+	components["schemas"]["GetCashboxQrCodeOperationInfoResponseModel"];
+export type ChangeCashboxAccountResponse =
+	components["schemas"]["ChangeCashboxQRCodeAccountResponseModel"];
 export type ChangeCashboxAccountRequest =
 	components["schemas"]["ChangeCashboxQRCodeAccountRequestModel"];
 
@@ -178,15 +184,21 @@ export class SbpCashboxQrCodesModule extends BaseModule {
 		return this.unwrap(data, "sbp.cashboxQrCodes.get");
 	}
 
-	async changeAccount(qrcId: string, body: ChangeCashboxAccountRequest): Promise<boolean> {
+	async changeAccount(
+		qrcId: string,
+		body: ChangeCashboxAccountRequest,
+	): Promise<ChangeCashboxAccountResponse> {
 		const { data } = await this.fetch.POST("/sbp/v1.0/cashbox-qr-code/{qrcId}/account", {
 			params: { path: { qrcId } },
 			body: { Data: body },
 		});
-		return this.unwrapBoolean(data, "sbp.cashboxQrCodes.changeAccount");
+		return this.unwrap(data, "sbp.cashboxQrCodes.changeAccount");
 	}
 
-	async activate(qrcId: string, body: ActivateCashboxQrCodeRequest): Promise<unknown> {
+	async activate(
+		qrcId: string,
+		body: ActivateCashboxQrCodeRequest,
+	): Promise<ActivatedCashboxQrCode> {
 		const { data } = await this.fetch.POST("/sbp/v1.0/cashbox-qr-code/{qrcId}/activate", {
 			params: { path: { qrcId } },
 			body: { Data: body },
@@ -201,14 +213,14 @@ export class SbpCashboxQrCodesModule extends BaseModule {
 		return this.unwrapBoolean(data, "sbp.cashboxQrCodes.deactivate");
 	}
 
-	async getStatus(qrcId: string): Promise<unknown> {
+	async getStatus(qrcId: string): Promise<CashboxQrCodeStatus> {
 		const { data } = await this.fetch.GET("/sbp/v1.0/cashbox-qr-code/{qrcId}/status", {
 			params: { path: { qrcId } },
 		});
 		return this.unwrap(data, "sbp.cashboxQrCodes.getStatus");
 	}
 
-	async getOperation(qrcId: string, paramsId: string): Promise<unknown> {
+	async getOperation(qrcId: string, paramsId: string): Promise<CashboxQrCodeOperation> {
 		const { data } = await this.fetch.GET("/sbp/v1.0/cashbox-qr-code/{qrcId}/operation", {
 			params: { path: { qrcId }, query: { paramsId } },
 		});

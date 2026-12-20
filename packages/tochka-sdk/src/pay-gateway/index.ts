@@ -89,6 +89,8 @@ export type { BodySigner, PrivateKeyInput } from "./signature.js";
 export { createBodySigner } from "./signature.js";
 export {
 	type CaptureUpdatedWebhook,
+	type DigitalRubleTokenIssuedWebhook,
+	type DigitalRubleTokenRevokedWebhook,
 	type PayGatewayReasonSource,
 	type PayGatewaySbpReasonCode,
 	type PayGatewayWebhookEvent,

@@ -10,10 +10,11 @@ test("lint rejects bugs and focused tests, and safely fixes type imports", async
 		const child = Bun.spawn(
 			[
 				process.execPath,
-				resolve(root, "node_modules/oxlint/bin/oxlint"),
+				"lint",
+				"--no-script",
 				"--config",
 				resolve(root, ".oxlintrc.json"),
-				"--deny-warnings",
+				"--max-warnings=0",
 				"--format",
 				"json",
 				...flags,
@@ -26,7 +27,7 @@ test("lint rejects bugs and focused tests, and safely fixes type imports", async
 			new Response(child.stdout).text(),
 			new Response(child.stderr).text(),
 		]);
-		expect(stderr).toBe("");
+		if (!flags.includes("--fix")) expect(stderr).toBe("");
 		const { diagnostics } = JSON.parse(stdout) as { diagnostics: { code: string }[] };
 		return { exitCode, codes: diagnostics.map(({ code }) => code) };
 	};

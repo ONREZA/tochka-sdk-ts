@@ -95,6 +95,7 @@ describe("verifyPayGatewayWebhook", () => {
 
 	for (const paymentMethod of [
 		{ type: "DIGITAL_RUBLE", qrcId: "q1", operationId: "digital-operation-1" },
+		{ type: "DIGITAL_RUBLE_TOKEN", qrcId: "q1", operationId: "op", merchantQrcId: "m1" },
 		{
 			type: "DIGITAL_RUBLE_CASH_REGISTER_QRC",
 			qrcId: "q1",
@@ -127,6 +128,9 @@ describe("verifyPayGatewayWebhook", () => {
 		const { privateKey, publicKey } = await makeKeypair();
 		for (const paymentMethod of [
 			{ type: "DIGITAL_RUBLE" },
+			{ type: "DIGITAL_RUBLE_TOKEN" },
+			{ type: "DIGITAL_RUBLE_TOKEN", qrcId: "q1", operationId: null },
+			{ type: "DIGITAL_RUBLE_TOKEN", qrcId: "q1", merchantQrcId: 1 },
 			{ type: "DIGITAL_RUBLE", qrcId: "q1", operationId: 1 },
 			{ type: "DIGITAL_RUBLE_CASH_REGISTER_QRC", qrcId: "q1" },
 			{ ...yandexPaymentMethod, cardCaptureMode: "INVALID", cart: yandexCart },
@@ -153,6 +157,63 @@ describe("verifyPayGatewayWebhook", () => {
 		}
 	});
 
+	test("signed payment validates optional nested fields and both requirements shapes", async () => {
+		const { privateKey, publicKey } = await makeKeypair();
+		const verify = async (extra: Record<string, unknown>) => {
+			const jwt = await sign(privateKey, {
+				version: "1.0",
+				siteUid: "site",
+				createdAt: CREATED_AT,
+				event: "payment-updated",
+				payloadType: "payment",
+				payload: { ...paymentPayload(), ...extra },
+			});
+			return verifyPayGatewayWebhook(jwt, { keySource: { key: publicKey } });
+		};
+		const card = {
+			type: "CARD",
+			maskedPan: "masked",
+			captureMode: "AUTO",
+			capturedAmount: money(),
+		};
+		for (const requirements of [
+			{ type: "YANDEX", paymentUrl: "https://shop.example/pay" },
+			{ type: "THREE_DS", acsUrl: "https://shop.example/auth", paReq: "request" },
+		]) {
+			const event = await verify({
+				requirements,
+				customer: { address: { city: "City" } },
+				paymentMethod: {
+					...card,
+					threeDsFlowType: "THREE_DS_V1",
+					tokenizationCredentials: { token: { value: "sample" } },
+				},
+			});
+			expect(event.event).toBe("payment-updated");
+		}
+		for (const invalid of [
+			{ requirements: null },
+			{ requirements: { type: "mixed", paymentUrl: "url", acsUrl: "url", paReq: "request" } },
+			{ requirements: { paymentUrl: "url" } },
+			{ requirements: { type: "THREE_DS", acsUrl: "url" } },
+			{ requirements: { type: "YANDEX", paymentUrl: false } },
+			{ customer: [] },
+			{ customer: { phone: 1 } },
+			{ customer: { address: null } },
+			{ customer: { address: { city: 1 } } },
+			{ orderUid: 1 },
+			{ comment: null },
+			{ callbackUrl: false },
+			{ paymentMethod: { ...card, threeDsFlowType: "INVALID" } },
+			{ paymentMethod: { ...card, tokenizationCredentials: { token: {} } } },
+			{ paymentMethod: { ...card, tokenizationCredentials: { trn: false } } },
+			{ paymentMethod: { ...card, type: "SAVED_CARD", token: "sample", rrn: 1 } },
+			{ paymentMethod: { type: "SBP", qrcId: "q", payerName: 1 } },
+			{ paymentMethod: { type: "SBP_TOKEN", qrcId: "q", nspkTransactionId: false } },
+		])
+			await expect(verify(invalid)).rejects.toMatchObject({ reason: "payload_shape" });
+	});
+
 	test("DECLINED проверяет новый recommendation discriminator", async () => {
 		const { privateKey, publicKey } = await makeKeypair();
 		const envelope = {
@@ -169,17 +230,21 @@ describe("verifyPayGatewayWebhook", () => {
 			reasonMessage: "Declined",
 			reasonSource: "ISSUER",
 		};
-		const valid = await sign(privateKey, {
-			...envelope,
-			payload: {
-				...paymentPayload(),
-				status: { ...status, recommendation: { type: "RETRY_WITH_ANOTHER_METHOD" } },
-			},
-		});
-		const event = await verifyPayGatewayWebhook(valid, { keySource: { key: publicKey } });
-		if (event.event !== "payment-updated") expect.unreachable();
-		if (event.payload.status.value !== "DECLINED") expect.unreachable();
-		expect(event.payload.status.recommendation?.type).toBe("RETRY_WITH_ANOTHER_METHOD");
+		for (const type of [
+			"RETRY_WITH_ANOTHER_METHOD",
+			"ONE_RETRY_IN_THREE_DAYS",
+			"TWO_RETRIES_IN_THREE_DAYS",
+			"STOP_PAYMENTS_AND_CANCEL_SUBSCRIPTION",
+		] as const) {
+			const valid = await sign(privateKey, {
+				...envelope,
+				payload: { ...paymentPayload(), status: { ...status, recommendation: { type } } },
+			});
+			const event = await verifyPayGatewayWebhook(valid, { keySource: { key: publicKey } });
+			if (event.event !== "payment-updated") expect.unreachable();
+			if (event.payload.status.value !== "DECLINED") expect.unreachable();
+			expect(event.payload.status.recommendation?.type).toBe(type);
+		}
 		for (const recommendation of [null, {}, { type: "UNKNOWN" }, { type: 1 }]) {
 			const jwt = await sign(privateKey, {
 				...envelope,
@@ -190,6 +255,48 @@ describe("verifyPayGatewayWebhook", () => {
 			).rejects.toMatchObject({ reason: "payload_shape" });
 		}
 	});
+
+	for (const [event, status] of [
+		["digital-ruble-token-issued", "ACCEPTED"],
+		["digital-ruble-token-revoked", "CANCELED"],
+	] as const) {
+		test(`${event} requires a matching signed decision and token`, async () => {
+			const { privateKey, publicKey } = await makeKeypair();
+			const payload = { qrcId: "q1", metadata: "{}", token: "token", status };
+			const envelope = {
+				version: "1.0",
+				siteUid: "site",
+				createdAt: CREATED_AT,
+				event,
+				payloadType: "digital-ruble-tokenization-decision",
+				payload,
+			};
+			const verify = async (overrides: Record<string, unknown>) =>
+				verifyPayGatewayWebhook(await sign(privateKey, { ...envelope, ...overrides }), {
+					keySource: { key: publicKey },
+				});
+			expect(await verify({})).toMatchObject(envelope);
+			for (const invalid of [
+				{ payloadType: "sbp-tokenization-decision" },
+				{ payload: { ...payload, status: status === "ACCEPTED" ? "CANCELED" : "ACCEPTED" } },
+				{ payload: { ...payload, status: "WAITING" } },
+				{ payload: { ...payload, token: undefined } },
+				{ payload: { ...payload, metadata: null } },
+				{ payload: { ...payload, qrcId: undefined } },
+				{ payload: { ...payload, merchantQrcId: 1 } },
+			]) {
+				await expect(verify(invalid)).rejects.toMatchObject({ reason: "payload_shape" });
+			}
+			if (status === "ACCEPTED") {
+				await expect(verify({ payload: { ...payload, memberId: 1 } })).rejects.toMatchObject({
+					reason: "payload_shape",
+				});
+				await expect(
+					verify({ event: "sbp-token-issued", payloadType: "sbp-tokenization-decision" }),
+				).rejects.toMatchObject({ reason: "payload_shape" });
+			}
+		});
+	}
 
 	test("sbp-token-issued → дискриминированный event с token", async () => {
 		const { privateKey, publicKey } = await makeKeypair();
@@ -303,6 +410,7 @@ describe("verifyPayGatewayWebhook", () => {
 			{ type: "CARD" },
 			{ type: "CARD", isReversal: "false" },
 			{ type: "DIGITAL_RUBLE", operationId: 1 },
+			{ type: "DIGITAL_RUBLE_TOKEN", operationId: 1 },
 			{ type: "DIGITAL_RUBLE_CASH_REGISTER_QRC", operationId: null },
 		]) {
 			const jwt = await sign(privateKey, {
@@ -327,9 +435,13 @@ describe("verifyPayGatewayWebhook", () => {
 		}
 	});
 
-	test("refund-updated preserves both digital-ruble results with optional operationId", async () => {
+	test("refund-updated preserves digital-ruble results with optional operationId", async () => {
 		const { privateKey, publicKey } = await makeKeypair();
-		for (const type of ["DIGITAL_RUBLE", "DIGITAL_RUBLE_CASH_REGISTER_QRC"] as const) {
+		for (const type of [
+			"DIGITAL_RUBLE",
+			"DIGITAL_RUBLE_TOKEN",
+			"DIGITAL_RUBLE_CASH_REGISTER_QRC",
+		] as const) {
 			for (const details of [{}, { operationId: "digital-operation-1" }]) {
 				const refundMethodResult = { type, ...details };
 				const jwt = await sign(privateKey, {

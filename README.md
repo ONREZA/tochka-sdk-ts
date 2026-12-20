@@ -146,6 +146,17 @@ app.post("/webhook", async (req, res) => {
 `"sbpPayment"` или без `paymentType`. В `acquiringInternetPayment` для цифрового
 рубля используется `paymentType: "digitalRuble"`.
 
+### Кассовые QR-коды СБП
+
+При переходе с 0.7 учтите изменение результата
+`client.sbp.cashboxQrCodes.changeAccount(qrcId, { accountId })`. Метод
+возвращает объект с полями `accountId` и `qrcId`. Если раньше код сравнивал
+результат с `true`, сверяйте идентификаторы счёта и QR-кода.
+
+У `activate`, `getStatus` и `getOperation` появились типы ответов.
+При активации можно опустить `currency` и `ttl`, чтобы банк применил
+значения по умолчанию.
+
 ### Pay Gateway (PCI-шлюз)
 
 ```ts
@@ -176,10 +187,32 @@ const operation = await pg.payments.create({
 `pg.digitalRubleTokenization.create({ siteUid, paymentToken: { tokenizationPurpose } })`
 и передайте покупателю ссылку из `payload`. После подтверждения покупателем вызовите
 `pg.digitalRubleTokenization.getResult(siteUid, qrcId, "NSPK")` с `qrcId` из ответа
-на создание ссылки. При статусе `ACCEPTED` используйте полученный `token` в
-`pg.payments.create` с `paymentMethod: { type: "DIGITAL_RUBLE_TOKEN", token }`.
-При потере ответа на создание ссылки SDK возвращает `TochkaUnknownOutcomeError`
-после одной попытки.
+на создание ссылки. При потере ответа на создание ссылки SDK возвращает
+`TochkaUnknownOutcomeError` после одной попытки.
+
+Результат привязки цифрового рубля теперь содержит один
+из трёх статусов. При миграции с 0.7 замените обработку `REJECTED` для цифрового
+рубля и учитывайте, что поле `token` опционально.
+
+- `WAITING` — привязка ещё не завершена.
+- `ACCEPTED` — перед оплатой проверьте наличие `token`. Передайте его в
+  `pg.payments.create` с `paymentMethod: { type: "DIGITAL_RUBLE_TOKEN", token }`.
+- `CANCELED` — привязка отозвана. Прекратите использовать этот токен.
+
+`verifyPayGatewayWebhook` проверяет подпись и возвращает типизированные события
+`digital-ruble-token-issued` и `digital-ruble-token-revoked`. В обоих уведомлениях
+есть `payload.token`. При наличии вложенных данных клиента, карты и
+дополнительной аутентификации SDK проверяет их структуру после проверки
+подписи. Некорректный формат приводит к ошибке с причиной `payload_shape`.
+
+Для СБП сохраняются статусы `ACCEPTED` и `REJECTED`,
+при успешной привязке СБП обязателен `memberId`.
+
+В результатах платежей и возвратов учитывайте вариант `DIGITAL_RUBLE_TOKEN`.
+При отказе `status.recommendation.type` может содержать `ONE_RETRY_IN_THREE_DAYS`,
+`TWO_RETRIES_IN_THREE_DAYS`, `STOP_PAYMENTS_AND_CANCEL_SUBSCRIPTION` или
+`RETRY_WITH_ANOTHER_METHOD`. SDK передаёт рекомендацию приложению. Само получение
+рекомендации не запускает повтор оплаты.
 
 Для оплаты через Яндекс Пэй `pg.payments.create` принимает
 `paymentMethod.type: "YANDEX"`, корзину `cart`, режим `cardCaptureMode` и URL
@@ -242,7 +275,16 @@ try {
 
 `timeoutMs` охватывает получение заголовков и чтение тела ответа. При
 `parseAs: "stream"` таймаут действует до завершения или отмены потока.
-Обрыв ответа после записывающего запроса означает `TochkaUnknownOutcomeError`.
+При обрыве ответа после записи SDK возвращает `TochkaUnknownOutcomeError`.
+Такая же ошибка возникает, когда метод основного API ожидает подтверждение
+записи и получает пустой ответ, повреждённый JSON или конверт без `Data`.
+Для записей Pay Gateway, требующих подтверждения, SDK также отклоняет
+массивы, `Data: null` и пустые ответы. Удаление с HTTP 204 остаётся успешным.
+Перед повторной отправкой проверьте результат операции у банка.
+
+Если вы передаёте собственный `fetch`, поддержите `AbortSignal` до получения
+заголовков. После получения ответа при истечении таймаута SDK самостоятельно
+отменяет чтение потока.
 
 ## Разработка
 

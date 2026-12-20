@@ -50,11 +50,15 @@ export type {
 export { PaymentsModule } from "./payments.js";
 export type {
 	ActivateCashboxQrCodeRequest,
+	ActivatedCashboxQrCode,
 	B2BQrCode,
 	B2BQrCodeRegistered,
 	CashboxQrCode,
 	CashboxQrCodeList,
+	CashboxQrCodeOperation,
+	CashboxQrCodeStatus,
 	ChangeCashboxAccountRequest,
+	ChangeCashboxAccountResponse,
 	GetCashboxQrCodeRequest,
 	LegalEntityInfo,
 	LegalEntityStatus,

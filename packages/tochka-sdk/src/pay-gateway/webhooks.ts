@@ -4,11 +4,13 @@
  */
 
 import type { components, paths } from "../_generated/pay-gateway.js";
+import { isObject } from "../core/response.js";
 import {
 	type VerifyWebhookOptions,
 	verifyWebhookJwt,
 	WebhookVerificationError,
 } from "../webhooks/verify-core.js";
+import type { SbpTokenizationResult } from "./sbp.js";
 
 export type { VerifyWebhookOptions, WebhookVerificationReason } from "../webhooks/verify-core.js";
 export { WebhookVerificationError } from "../webhooks/verify-core.js";
@@ -46,16 +48,33 @@ export type PayGatewaySbpReasonCode =
 	| "REFUND_ID_ALREADY_TAKEN"
 	| (string & {});
 
-type TokenizationNotification = Schemas["TokenizationDecisionNotification"];
+type TokenizationNotification = Omit<
+	Schemas["TokenizationDecisionNotification"],
+	"event" | "payloadType" | "payload"
+>;
 
-export type SbpTokenIssuedWebhook = Omit<TokenizationNotification, "event" | "payload"> & {
+export type SbpTokenIssuedWebhook = TokenizationNotification & {
 	event: "sbp-token-issued";
+	payloadType: "sbp-tokenization-decision";
+	payload: Extract<SbpTokenizationResult, { status: "ACCEPTED" }>;
+};
+
+export type SbpTokenDeclinedWebhook = TokenizationNotification & {
+	event: "sbp-token-declined";
+	payloadType: "sbp-tokenization-decision";
+	payload: Schemas["Rejected"];
+};
+
+export type DigitalRubleTokenIssuedWebhook = TokenizationNotification & {
+	event: "digital-ruble-token-issued";
+	payloadType: "digital-ruble-tokenization-decision";
 	payload: Schemas["Accepted"];
 };
 
-export type SbpTokenDeclinedWebhook = Omit<TokenizationNotification, "event" | "payload"> & {
-	event: "sbp-token-declined";
-	payload: Schemas["Rejected"];
+export type DigitalRubleTokenRevokedWebhook = TokenizationNotification & {
+	event: "digital-ruble-token-revoked";
+	payloadType: "digital-ruble-tokenization-decision";
+	payload: Schemas["Canceled"];
 };
 
 export type PaymentUpdatedWebhook = Schemas["PaymentUpdatedNotification"];
@@ -67,21 +86,37 @@ type OperationNotification = PaymentUpdatedWebhook | CaptureUpdatedWebhook | Ref
 
 /** Дискриминированный union всех webhook-событий Pay Gateway. */
 export type PayGatewayWebhookEvent =
-	SbpTokenIssuedWebhook | SbpTokenDeclinedWebhook | OperationNotification | TokenDeactivatedWebhook;
+	| SbpTokenIssuedWebhook
+	| SbpTokenDeclinedWebhook
+	| DigitalRubleTokenIssuedWebhook
+	| DigitalRubleTokenRevokedWebhook
+	| OperationNotification
+	| TokenDeactivatedWebhook;
 
 export type PayGatewayWebhookEventName = PayGatewayWebhookEvent["event"];
 
 const PAYLOAD_TYPES = {
 	"sbp-token-issued": "sbp-tokenization-decision",
 	"sbp-token-declined": "sbp-tokenization-decision",
+	"digital-ruble-token-issued": "digital-ruble-tokenization-decision",
+	"digital-ruble-token-revoked": "digital-ruble-tokenization-decision",
 	"payment-updated": "payment",
 	"capture-updated": "capture",
 	"refund-updated": "refund",
 	"token-deactivated": "card-token-deactivation",
 } satisfies {
-	[Notification in GatewayNotification as Notification["event"]]: Notification["payloadType"];
+	[Event in GatewayNotification["event"]]: Extract<
+		PayGatewayWebhookEvent,
+		{ event: Event }
+	>["payloadType"];
 };
 
+const THREE_DS_FLOW_TYPES = Object.keys({
+	THREE_DS_V1: true,
+	THREE_DS_V2_FRICTIONLESS: true,
+	THREE_DS_V2_CHALLENGE: true,
+	NON_THREE_DS: true,
+} satisfies Record<NonNullable<Schemas["CardPaymentMethodResult"]["threeDsFlowType"]>, true>);
 const PAYMENT_METHOD_TYPES = Object.keys({
 	CARD: true,
 	SBP_CUSTOMER_PRESENTED_QR: true,
@@ -90,6 +125,7 @@ const PAYMENT_METHOD_TYPES = Object.keys({
 	SAVED_CARD: true,
 	SBP_CASH_REGISTER_QRC: true,
 	DIGITAL_RUBLE: true,
+	DIGITAL_RUBLE_TOKEN: true,
 	DIGITAL_RUBLE_CASH_REGISTER_QRC: true,
 	YANDEX: true,
 } satisfies Record<PaymentUpdatedWebhook["payload"]["paymentMethod"]["type"], true>);
@@ -100,11 +136,18 @@ const REFUND_METHOD_TYPES = Object.keys({
 	SBP_TOKEN: true,
 	SBP_CASH_REGISTER_QRC: true,
 	DIGITAL_RUBLE: true,
+	DIGITAL_RUBLE_TOKEN: true,
 	DIGITAL_RUBLE_CASH_REGISTER_QRC: true,
 } satisfies Record<
 	NonNullable<RefundUpdatedWebhook["payload"]["refundMethodResult"]>["type"],
 	true
 >);
+const RECOMMENDATION_TYPES = Object.keys({
+	RETRY_WITH_ANOTHER_METHOD: true,
+	ONE_RETRY_IN_THREE_DAYS: true,
+	TWO_RETRIES_IN_THREE_DAYS: true,
+	STOP_PAYMENTS_AND_CANCEL_SUBSCRIPTION: true,
+} satisfies Record<NonNullable<Schemas["Declined"]["recommendation"]>["type"], true>);
 const STATUS_VALUES = Object.keys({
 	COMPLETED: true,
 	DECLINED: true,
@@ -119,7 +162,7 @@ export async function verifyPayGatewayWebhook(
 	const payload = await verifyWebhookJwt(rawBody, options);
 	const event = payload.event;
 	if (typeof event !== "string" || !Object.hasOwn(PAYLOAD_TYPES, event)) {
-		throw shapeError(`Unknown or missing Pay Gateway webhook event: ${JSON.stringify(event)}`);
+		throw shapeError("Unknown or missing Pay Gateway webhook event");
 	}
 	const eventName: PayGatewayWebhookEventName = event as keyof typeof PAYLOAD_TYPES;
 	if (payload.payloadType !== PAYLOAD_TYPES[eventName]) {
@@ -130,12 +173,25 @@ export async function verifyPayGatewayWebhook(
 	assertString(payload, "createdAt");
 	assertRecord(payload.payload, "payload");
 
-	if (eventName === "sbp-token-issued") {
-		assertEnum(payload.payload, "status", ["ACCEPTED"]);
-		assertStrings(payload.payload, ["qrcId", "metadata", "token", "memberId"]);
-	} else if (eventName === "sbp-token-declined") {
-		assertEnum(payload.payload, "status", ["REJECTED"]);
+	if (
+		eventName === "sbp-token-issued" ||
+		eventName === "sbp-token-declined" ||
+		eventName === "digital-ruble-token-issued" ||
+		eventName === "digital-ruble-token-revoked"
+	) {
 		assertStrings(payload.payload, ["qrcId", "metadata"]);
+		assertOptionalString(payload.payload, "merchantQrcId");
+		if (eventName === "sbp-token-declined") {
+			assertEnum(payload.payload, "status", ["REJECTED"]);
+		} else {
+			assertEnum(payload.payload, "status", [
+				eventName === "digital-ruble-token-revoked" ? "CANCELED" : "ACCEPTED",
+			]);
+			assertString(payload.payload, "token");
+			if (eventName === "sbp-token-issued") assertString(payload.payload, "memberId");
+			if (eventName === "digital-ruble-token-issued")
+				assertOptionalString(payload.payload, "memberId");
+		}
 	} else if (eventName === "token-deactivated") {
 		assertStrings(payload.payload, ["account", "token"]);
 		assertOptionalString(payload.payload, "trn");
@@ -155,26 +211,57 @@ export async function verifyPayGatewayWebhook(
 	return payload as unknown as PayGatewayWebhookEvent;
 }
 
+function assertOperation(payload: Record<string, unknown>): void {
+	assertMoney(payload.amount, "amount");
+	assertStatus(payload.status);
+	assertOptionalStrings(payload, ["callbackUrl", "comment"]);
+}
+
 function assertPaymentPayload(payload: Record<string, unknown>): void {
 	assertStrings(payload, ["paymentUid", "createdDateTime", "metadata"]);
-	assertMoney(payload.amount, "amount");
+	assertOperation(payload);
 	assertMoney(payload.refundedAmount, "refundedAmount");
 	assertChargebackSummary(payload.chargebackSummary);
 	assertPaymentMethod(payload.paymentMethod);
-	assertStatus(payload.status);
 	assertBoolean(payload, "isTest");
+	assertOptionalString(payload, "orderUid");
+	const { customer, requirements } = payload;
+	if (customer !== undefined) {
+		assertRecord(customer, "customer");
+		assertOptionalStrings(customer, [
+			"account",
+			"email",
+			"phone",
+			"firstName",
+			"middleName",
+			"lastName",
+			"simpleAddress",
+			"fingerprint",
+		]);
+		if (customer.address !== undefined) {
+			assertRecord(customer.address, "customer.address");
+			assertOptionalStrings(customer.address, ["city", "country", "region", "details"]);
+		}
+	}
+	if (requirements !== undefined) {
+		assertRecord(requirements, "requirements");
+		assertString(requirements, "type");
+		if ("paymentUrl" in requirements) {
+			if ("acsUrl" in requirements || "paReq" in requirements)
+				throw shapeError("Conflicting payment requirements");
+			assertString(requirements, "paymentUrl");
+		} else assertStrings(requirements, ["acsUrl", "paReq"]);
+	}
 }
 
 function assertCapturePayload(payload: Record<string, unknown>): void {
 	assertStrings(payload, ["captureUid", "createdDateTime"]);
-	assertMoney(payload.amount, "amount");
-	assertStatus(payload.status);
+	assertOperation(payload);
 }
 
 function assertRefundPayload(payload: Record<string, unknown>): void {
 	assertStrings(payload, ["refundUid", "createdDateTime", "metadata"]);
-	assertMoney(payload.amount, "amount");
-	assertStatus(payload.status);
+	assertOperation(payload);
 	if (payload.refundMethodResult !== undefined) {
 		const result = payload.refundMethodResult;
 		assertRecord(result, "refundMethodResult");
@@ -185,6 +272,7 @@ function assertRefundPayload(payload: Record<string, unknown>): void {
 			assertOptionalString(result, "authCode");
 		} else if (
 			result.type === "DIGITAL_RUBLE" ||
+			result.type === "DIGITAL_RUBLE_TOKEN" ||
 			result.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC"
 		) {
 			assertOptionalString(result, "operationId");
@@ -210,30 +298,49 @@ function assertPaymentMethod(value: unknown): void {
 	assertEnum(value, "type", PAYMENT_METHOD_TYPES);
 	switch (value.type) {
 		case "CARD":
-			assertEnum(value, "captureMode", ["AUTO", "MANUAL"]);
-			assertString(value, "maskedPan");
-			assertMoney(value.capturedAmount, "paymentMethod.capturedAmount");
-			break;
 		case "SAVED_CARD":
 			assertEnum(value, "captureMode", ["AUTO", "MANUAL"]);
-			assertString(value, "token");
 			assertMoney(value.capturedAmount, "paymentMethod.capturedAmount");
-			break;
+			assertOptionalStrings(value, ["rrn", "authCode", "expirationDate"]);
+			if (value.type === "SAVED_CARD") {
+				assertString(value, "token");
+				assertOptionalString(value, "maskedPan");
+				return;
+			}
+			assertString(value, "maskedPan");
+			assertOptionalString(value, "holderName");
+			if (value.threeDsFlowType !== undefined)
+				assertEnum(value, "threeDsFlowType", THREE_DS_FLOW_TYPES);
+			if (value.tokenizationCredentials !== undefined) {
+				const credentials = value.tokenizationCredentials;
+				assertRecord(credentials, "tokenizationCredentials");
+				assertOptionalString(credentials, "trn");
+				if (credentials.token !== undefined) {
+					assertRecord(credentials.token, "tokenizationCredentials.token");
+					assertString(credentials.token, "value");
+				}
+			}
+			return;
 		case "YANDEX":
 			assertEnum(value, "cardCaptureMode", ["AUTO", "MANUAL"]);
 			assertMoney(value.capturedAmount, "paymentMethod.capturedAmount");
 			assertYandexCart(value.cart);
-			break;
-		case "SBP_CASH_REGISTER_QRC":
-		case "DIGITAL_RUBLE_CASH_REGISTER_QRC":
-			assertStrings(value, ["qrcId", "activationUid"]);
-			break;
-		default:
-			assertString(value, "qrcId");
+			return;
 	}
-	if (value.type === "DIGITAL_RUBLE" || value.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC") {
+	assertString(value, "qrcId");
+	assertOptionalString(value, "merchantQrcId");
+	if (value.type === "SBP_CASH_REGISTER_QRC" || value.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC")
+		assertString(value, "activationUid");
+	if (
+		value.type === "DIGITAL_RUBLE" ||
+		value.type === "DIGITAL_RUBLE_TOKEN" ||
+		value.type === "DIGITAL_RUBLE_CASH_REGISTER_QRC"
+	)
 		assertOptionalString(value, "operationId");
-		assertOptionalString(value, "merchantQrcId");
+	else {
+		assertOptionalString(value, "nspkTransactionId");
+		if (value.type === "SBP" || value.type === "SBP_CASH_REGISTER_QRC")
+			assertOptionalStrings(value, ["payerName", "payerPhoneNumber"]);
 	}
 }
 
@@ -257,13 +364,13 @@ function assertStatus(value: unknown): void {
 		assertOptionalString(value, "psErrorCode");
 		if (value.recommendation !== undefined) {
 			assertRecord(value.recommendation, "status.recommendation");
-			assertEnum(value.recommendation, "type", ["RETRY_WITH_ANOTHER_METHOD"]);
+			assertEnum(value.recommendation, "type", RECOMMENDATION_TYPES);
 		}
 	}
 }
 
 function assertRecord(value: unknown, name: string): asserts value is Record<string, unknown> {
-	if (!value || typeof value !== "object" || Array.isArray(value)) {
+	if (!isObject(value)) {
 		throw shapeError(`Expected ${name} to be an object`);
 	}
 }
@@ -276,6 +383,10 @@ function assertString(record: Record<string, unknown>, field: string): void {
 
 function assertStrings(record: Record<string, unknown>, fields: readonly string[]): void {
 	for (const field of fields) assertString(record, field);
+}
+
+function assertOptionalStrings(record: Record<string, unknown>, fields: readonly string[]): void {
+	for (const field of fields) assertOptionalString(record, field);
 }
 
 function assertOptionalString(record: Record<string, unknown>, field: string): void {

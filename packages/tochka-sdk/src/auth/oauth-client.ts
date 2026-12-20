@@ -4,6 +4,8 @@
  * @see docs/tochka/scraped-tochka-api/algoritm-raboty-po-oauth-2.0.md
  */
 
+import { readResponseText } from "../core/response.js";
+
 export const DEFAULT_AUTH_SERVER = "https://enter.tochka.com";
 
 export const DEFAULT_SCOPES = [
@@ -229,7 +231,7 @@ export class OAuthClient {
 				...init,
 				...(controller ? { signal: controller.signal } : {}),
 			});
-			return { response, text: await response.text() };
+			return { response, text: await readResponseText(response, controller?.signal) };
 		} finally {
 			if (timer !== undefined) clearTimeout(timer);
 		}
