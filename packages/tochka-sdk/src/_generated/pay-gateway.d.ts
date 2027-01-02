@@ -2349,7 +2349,10 @@ export type components = {
             nspkTransactionId?: string;
             /** @description Имя плательщика */
             payerName?: string;
-            /** @description Номер телефона плательщика */
+            /**
+             * @description Маскированный номер телефона плательщика
+             * @example 79*****1234
+             */
             payerPhoneNumber?: string;
             /**
              * @description Идентификатор УПК
@@ -2458,7 +2461,10 @@ export type components = {
             nspkTransactionId?: string;
             /** @description Имя плательщика */
             payerName?: string;
-            /** @description Номер телефона плательщика */
+            /**
+             * @description Маскированный номер телефона плательщика
+             * @example 79*****1234
+             */
             payerPhoneNumber?: string;
             /**
              * @description Идентификатор УПК

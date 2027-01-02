@@ -9005,7 +9005,8 @@
               },
               "payerPhoneNumber": {
                 "type": "string",
-                "description": "Номер телефона плательщика"
+                "description": "Маскированный номер телефона плательщика",
+                "example": "79*****1234"
               },
               "payerName": {
                 "type": "string",
@@ -9175,7 +9176,8 @@
               },
               "payerPhoneNumber": {
                 "type": "string",
-                "description": "Номер телефона плательщика"
+                "description": "Маскированный номер телефона плательщика",
+                "example": "79*****1234"
               },
               "payerName": {
                 "type": "string",
